@@ -25,6 +25,7 @@ from .job_manager import STATUS_COMPLETE, STATUS_RUNNING, STATUS_STOPPED, JobMan
 from .model_store import ModelStore
 from .routes import audition, books, engines, generate, jobs, openai_api, text, voices
 from .settings import Settings
+from .storyteller_export import Exporter
 from .voice_event_broadcaster import VoiceEventBroadcaster
 from .voice_manager import VoiceManager
 from .voice_transcripts import TranscriptStore
@@ -123,6 +124,7 @@ async def lifespan(app: FastAPI):
     app.state.books = BookStore(books_dir, app.state.job_manager)
     app.state.chapter_queue = ChapterQueue(app.state, app.state.books, books_dir / "queue.json")
     app.state.chapter_queue.start()
+    app.state.exporter = Exporter(app.state.books, app.state.job_manager)
 
     # Create callback for new voice files
     async def on_new_voice_file(wav_path: Path):
@@ -224,6 +226,7 @@ async def lifespan(app: FastAPI):
 
     # First, while its engine is still there to stop cleanly.
     await app.state.chapter_queue.close()
+    await app.state.exporter.close()
 
     # Stop file watcher
     if hasattr(app.state, 'file_watcher'):

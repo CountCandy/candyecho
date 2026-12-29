@@ -476,6 +476,20 @@
                             <span id="chapterEditorState" class="enhance-state" aria-live="polite"></span>
                         </p>
                     </div>
+
+                    <h4>Export for Storyteller</h4>
+                    <p class="muted">Makes an ebook of the text, without your directions, and one audiobook file with chapter markers. Import both into Storyteller together, then press <em>Create readaloud</em> there to sync them.</p>
+                    <label class="option-toggle">
+                        <input type="checkbox" id="exportAll">
+                        <span>Put unticked chapters in the ebook too <small>— to read, without audio</small></span>
+                    </label>
+                    <p class="book-actions">
+                        <button type="button" id="exportBtn" class="mini-btn queue-all">📦 Export book</button>
+                        <a id="exportEbook" class="mini-btn" hidden>⬇ Ebook (.epub)</a>
+                        <a id="exportAudiobook" class="mini-btn" hidden>⬇ Audiobook (.m4b)</a>
+                    </p>
+                    <div id="exportTrack" class="engine-bar" hidden><div id="exportFill" class="engine-bar-fill"></div></div>
+                    <p id="exportState" class="adv-hint" aria-live="polite"></p>
                 </div>
             </div>
         </details>

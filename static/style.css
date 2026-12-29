@@ -2223,7 +2223,8 @@ button:disabled {
     gap: 4px;
 }
 
-.chapter-actions a {
+.chapter-actions a,
+.book-actions a {
     text-decoration: none;
 }
 

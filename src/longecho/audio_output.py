@@ -132,6 +132,13 @@ def chunk_to_wav_bytes(
     return data
 
 
+def concat_list(paths: list[Path]) -> str:
+    """The list file FFmpeg's concat demuxer reads."""
+    # Inside single quotes the format escapes a quote as '\''.
+    quoted = (p.resolve().as_posix().replace("'", "'\\''") for p in paths)
+    return "".join(f"file '{q}'\n" for q in quoted)
+
+
 def assemble_audio(paths: list[Path], fmt: str) -> Path:
     """Join chunk files into one temp file, which the caller must delete.
 
@@ -146,9 +153,7 @@ def assemble_audio(paths: list[Path], fmt: str) -> Path:
     try:
         ffmpeg = shutil.which("ffmpeg")
         if ffmpeg:
-            # Inside single quotes the concat format escapes a quote as '\''.
-            quoted = (p.resolve().as_posix().replace("'", "'\\''") for p in paths)
-            listing.write_text("".join(f"file '{q}'\n" for q in quoted), encoding="utf-8")
+            listing.write_text(concat_list(paths), encoding="utf-8")
             # Chunks are already PCM, so WAV is a plain copy. RF64 lifts WAV's
             # 4 GB ceiling (about 13 hours) and is only used past it.
             codec = ["-c", "copy", "-rf64", "auto"] if fmt == "wav" else []

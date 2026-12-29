@@ -5,6 +5,7 @@ from .audio_generator import AudioGenerator
 from .book_store import BookStore
 from .chapter_queue import ChapterQueue
 from .job_manager import JobManager
+from .storyteller_export import Exporter
 from .voice_event_broadcaster import VoiceEventBroadcaster
 from .voice_manager import VoiceManager
 
@@ -31,3 +32,7 @@ def get_books(request: Request) -> BookStore:
 
 def get_queue(request: Request) -> ChapterQueue:
     return request.app.state.chapter_queue
+
+
+def get_exporter(request: Request) -> Exporter:
+    return request.app.state.exporter

@@ -50,6 +50,8 @@ class Book:
     title: str
     author: str = ""
     created_at: float = 0.0
+    language: str = "en"
+    cover: str | None = None        # file name in the book's folder
     chapters: list[Chapter] = field(default_factory=list)
 
     def index_of(self, chapter_id: str) -> int:
@@ -93,15 +95,33 @@ class BookStore:
             raise ValueError(f"Invalid book id: {book_id!r}")
         return self.root / book_id / "book.json"
 
-    def create(self, title: str, author: str, parts: Iterable[ChapterText]) -> Book:
+    def folder(self, book_id: str) -> Path:
+        return self._path(book_id).parent
+
+    def cover_path(self, book: Book) -> Path | None:
+        path = self.folder(book.id) / book.cover if book.cover else None
+        return path if path is not None and path.exists() else None
+
+    def create(
+        self,
+        title: str,
+        author: str,
+        parts: Iterable[ChapterText],
+        language: str = "en",
+        cover: tuple[str, bytes] | None = None,     # (".jpg" or ".png", data)
+    ) -> Book:
         book = Book(
             id=f"{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(3)}",
             title=title,
             author=author,
             created_at=time.time(),
+            language=language,
+            cover=f"cover{cover[0]}" if cover else None,
             chapters=[_new_chapter(p) for p in parts],
         )
         self._save(book)
+        if cover:
+            (self.folder(book.id) / book.cover).write_bytes(cover[1])
         logger.info(f"Book '{title}' created with {len(book.chapters)} chapter(s)")
         return book
 

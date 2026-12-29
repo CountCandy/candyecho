@@ -11,9 +11,9 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from .drama_markup import strip_drama_markup
+from .drama_markup import HIDDEN_MARKUP, strip_drama_markup
 
-__all__ = ["ChapterText", "split_chapters", "narrated_by_default"]
+__all__ = ["ChapterText", "split_chapters", "split_heading", "narrated_by_default"]
 
 _UNITS = (
     "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen"
@@ -180,3 +180,19 @@ def split_chapters(text: str, fallback_title: str = "Chapter 1") -> list[Chapter
             title = f"{title}: {extra}"
         chapters.append(ChapterText(title, content, narrated_by_default(title, content)))
     return chapters
+
+
+def split_heading(text: str, title: str) -> tuple[list[str], str]:
+    """(heading lines, rest): the opening lines of a chapter that make up its title."""
+    def words(s: str) -> str:
+        return " " + " ".join(re.findall(r"\w+", HIDDEN_MARKUP.sub(" ", s).lower())) + " "
+
+    lines = text.split("\n")
+    wanted, taken = words(title), 0
+    for i, line in enumerate(lines):
+        if not words(line).strip():
+            continue
+        if words(line) not in wanted:
+            break
+        taken = i + 1
+    return [ln.strip() for ln in lines[:taken] if ln.strip()], "\n".join(lines[taken:])

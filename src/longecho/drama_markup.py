@@ -101,6 +101,17 @@ def strip_drama_markup(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
+def strip_directions(text: str, brackets: bool = True) -> str:
+    """Like ``strip_drama_markup``, but for reading: line breaks are kept.
+
+    ``brackets=False`` leaves ``[bracketed]`` text, for an engine that reads it out.
+    """
+    if brackets:
+        text = _BRACKET_RE.sub(" ", text)
+    text = re.sub(r"<\|[^|<>]{1,40}\|>", " ", text)      # <|speaker:0|>
+    return _PAIRED_RE.sub("", text)
+
+
 # ---------------------------------------------------------------------------
 # Carrying markup through the text pipeline
 # ---------------------------------------------------------------------------

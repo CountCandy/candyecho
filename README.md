@@ -6,6 +6,7 @@ Generate coherent audio for arbitrary-length text using Echo-TTS, which has a ~3
 
 - Generate audio for arbitrary-length text
 - **Books and chapters** — import an EPUB or text file, split it into chapters, and queue them to be narrated with the tab closed
+- **Storyteller export** — a clean ebook and a chaptered audiobook, ready to sync
 - Maintains voice coherence across chunks using blockwise inference
 - Real-time streaming — audio plays as it generates
 - Web interface with dark, light, and 🍬 candy themes
@@ -366,6 +367,27 @@ as a page header.
 - Editing a finished chapter marks it as changed, and the next **Narrate
   remaining chapters** includes it.
 
+#### Exporting to Storyteller
+
+[Storyteller](https://storyteller-platform.gitlab.io/storyteller/) plays an ebook
+and its audiobook in sync. It does not read transcripts or subtitles: it listens to
+the audio and matches it to the ebook's sentences. **📦 Export book** makes the two
+files it needs:
+
+- **An ebook (`.epub`)** with the text of each narrated chapter. Drama 3 directions
+  and tags, and Echo's `(laughs)`-style events, are taken out. Your writing is kept
+  as written, so the page shows "$5M" where the voice says "five million dollars".
+  Page headers and other furniture are left out as they were for the narration.
+- **An audiobook (`.m4b`)**, with a named marker for each chapter.
+
+Import both into Storyteller together (or put them in one folder it watches), then
+press **Create readaloud** there. Title, author, language and cover come from the
+EPUB you imported; without one, set the cover in Storyteller.
+
+If a script contains respellings to steer the voice, edit them back after narrating:
+the ebook uses the current text and the audio stays. Making the audiobook needs the
+`ffmpeg` command on your PATH. It runs in the background and the last export is kept.
+
 Every chapter's audio is a saved batch (below), so redoing one chunk, subtitles
 and downloads work the same way. Deleting a book keeps its audio.
 
@@ -384,6 +406,9 @@ GET    /queue                                  what is running and waiting
 POST   /queue                                  {"book_id", "chapter_ids"?, "restart"?, "settings": {"voice", ...}}
 POST   /queue/pause, /queue/resume
 DELETE /queue/{book}/{chapter}                 take a chapter off the queue
+POST   /books/{id}/export                      {"include_unnarrated"?, "partial"?}: build in the background
+GET    /books/{id}/export                      progress, and whether it is out of date
+GET    /books/{id}/export/ebook, .../audiobook  the finished files
 ```
 
 `settings` takes the same fields as `/generate`. Set `CANDYECHO_BOOKS_DIR` to store
@@ -888,6 +913,7 @@ candyecho/
 │   ├── chapters.py                # Splits text into chapters
 │   ├── book_store.py              # Books and chapter scripts on disk
 │   ├── chapter_queue.py           # Narrates chapters in the background
+│   ├── storyteller_export.py      # Clean EPUB + chaptered M4B
 │   ├── engine_setup.py            # Gets an engine and voice ready for a job
 │   ├── engines.py                 # The optional engines (Drama 3)
 │   ├── engine_servers.py          # Starts, stops and checks their servers

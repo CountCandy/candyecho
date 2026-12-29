@@ -210,6 +210,13 @@ class SplitChapterRequest(BaseModel):
     title: str = Field(..., min_length=1, max_length=300)
 
 
+class ExportRequest(BaseModel):
+    # Put unticked pages in the ebook too, though nothing is read out for them.
+    include_unnarrated: bool = False
+    # Leave out chapters that are not finished instead of refusing.
+    partial: bool = False
+
+
 class QueueRequest(BaseModel):
     book_id: str
     # Leave out for every chapter that still needs narrating.

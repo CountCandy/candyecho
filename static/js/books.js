@@ -1,4 +1,4 @@
-// Books: importing, editing chapters, and the queue that narrates them.
+// Books: importing, editing chapters, the queue that narrates them, and exporting.
 (function () {
     'use strict';
 
@@ -31,6 +31,7 @@
     let queue = null;           // last GET /queue
     let queueSignature = '';    // changes when chapters move, not on every chunk
     let editing = null;         // { id, saved } while a chapter is open
+    let exporting = null;       // last GET /books/{id}/export
 
     async function api(url, method = 'GET', body = undefined) {
         const options = { method };
@@ -96,6 +97,7 @@
         if (!book || book.id !== id) closeEditor();
         localStorage.setItem(BOOK_KEY, id);
         showBook(await api(bookUrl(id)));
+        await loadExport();
     }
 
     function showBook(next) {
@@ -109,6 +111,7 @@
         if (!book) return;
         const id = book.id;
         const next = await api(bookUrl(id));
+        await loadExport();
         // Do not pull the list out from under a title being typed.
         const typing = document.activeElement && chapterList.contains(document.activeElement)
             && document.activeElement.type === 'text';
@@ -376,6 +379,62 @@
         }
     }));
 
+    // ---- export -----------------------------------------------------------
+
+    async function loadExport() {
+        const id = book.id;
+        const status = await api(`${bookUrl(id)}/export`);
+        if (!book || book.id !== id) return;
+        const finished = exporting && exporting.state === 'building' && status.state === 'ready';
+        exporting = status;
+        renderExport();
+        if (finished) showToast(`'${book.title}' is ready for Storyteller`, 'success');
+    }
+
+    function renderExport() {
+        const { state, progress, error, export: last } = exporting;
+        const building = state === 'building';
+        $('exportBtn').disabled = building;
+        $('exportTrack').hidden = !building;
+        $('exportFill').style.width = `${progress * 100}%`;
+        for (const [id, kind] of [['exportEbook', 'ebook'], ['exportAudiobook', 'audiobook']]) {
+            $(id).hidden = !last || building;
+            $(id).href = `${bookUrl()}/export/${kind}`;
+        }
+        let text = '';
+        if (building) {
+            text = `Making the audiobook… ${Math.round(progress * 100)}%`;
+        } else if (state === 'failed') {
+            text = `The export failed: ${error}`;
+        } else if (last) {
+            const when = new Date(last.created_at * 1000).toLocaleString();
+            text = `${last.chapters} chapter${last.chapters === 1 ? '' : 's'}, ${formatLength(last.seconds / 60)}, made ${when}.`;
+            if (last.outdated) text += ' The book has changed since then; export again to include it.';
+        }
+        $('exportState').textContent = text;
+    }
+
+    $('exportBtn').addEventListener('click', () => run($('exportBtn'), async () => {
+        await saveEditor();
+        await refreshBook();
+        const wanted = book.chapters.filter((c) => c.narrate);
+        const missing = wanted.filter((c) => c.state !== 'done' && c.state !== 'changed');
+        const changed = wanted.filter((c) => c.state === 'changed');
+        const notes = [];
+        if (missing.length && missing.length < wanted.length) {
+            notes.push(`${missing.length} of ${wanted.length} chapters are not narrated yet and will be left out.`);
+        }
+        if (changed.length) {
+            notes.push(`${changed.length} chapter${changed.length === 1 ? ' was' : 's were'} edited after being narrated. The ebook gets the new text, the audio stays as it is.`);
+        }
+        if (notes.length && !window.confirm(`${notes.join('\n\n')}\n\nExport anyway?`)) return;
+        exporting = await api(`${bookUrl()}/export`, 'POST', {
+            include_unnarrated: $('exportAll').checked,
+            partial: missing.length > 0 && missing.length < wanted.length,
+        });
+        renderExport();
+    }).then(() => { if (exporting) renderExport(); }));
+
     // ---- queue ------------------------------------------------------------
 
     function renderQueueWith() {
@@ -454,6 +513,7 @@
     setInterval(() => {
         const active = queue && (queue.current || queue.items.length);
         if (!document.hidden && (active || panel.open)) loadQueue().catch(() => {});
+        if (book && exporting && exporting.state === 'building') loadExport().catch(() => {});
     }, POLL_MS);
 
     document.addEventListener('candy:voice', renderQueueWith);

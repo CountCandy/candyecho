@@ -65,6 +65,7 @@ src/longecho/
 ├── chapters.py                 # Splitting plain text into chapters (stdlib only)
 ├── book_store.py               # Books and chapter scripts on disk (stdlib only)
 ├── chapter_queue.py            # Background worker that narrates chapters
+├── storyteller_export.py       # EPUB + M4B for Storyteller, built in the background
 ├── engine_setup.py             # setup_run: engine, voice and checks ready for a job (no HTTP)
 ├── audio_generator.py          # Echo chunk generation with context
 ├── audio_output.py             # Loudness, noise cleanup, encoding, joining chunks
@@ -144,6 +145,11 @@ uv run pytest tests/test_model_store.py tests/test_engine_servers.py tests/test_
   `JobManager.claim`; anything else that writes chunks must too.
 - **`ChapterQueue` lives on the event loop** and has no locks. Call it from async
   code, never from a worker thread.
+- **Storyteller syncs by listening**, matching audio to the EPUB's text; it has no
+  transcript import. The EPUB must therefore hold what was spoken, minus directions,
+  in the author's own spelling (`reading_text`), and narrated chapters need an
+  `epub:type` it includes. Its engine is the npm package `estie`, which can check an
+  export for real.
 - **Echo stops the running generation when a new one starts.** The queue relies on
   that: it waits for Echo to be idle, then continues the interrupted chapter.
 

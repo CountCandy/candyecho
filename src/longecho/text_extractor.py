@@ -123,6 +123,8 @@ class _Package:
 
     title: str = ""
     author: str = ""
+    language: str = ""
+    cover: str | None = None                         # a JPEG or PNG
     spine: list[str] = field(default_factory=list)   # documents in reading order
     nav: str | None = None                           # EPUB 3 table of contents
     ncx: str | None = None                           # EPUB 2 table of contents
@@ -141,22 +143,33 @@ def _read_package(z: zipfile.ZipFile) -> _Package:
     package = _Package()
     manifest: dict[str, str] = {}
     authors: list[str] = []
+    images: dict[str, str] = {}
+    cover_id = ""
     for el in root.iter():
         tag, text = _localname(el.tag), (el.text or "").strip()
         if tag == "title" and text and not package.title:
             package.title = " ".join(text.split())
         elif tag == "creator" and text:
             authors.append(" ".join(text.split()))
+        elif tag == "language" and re.fullmatch(r"[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8})*", text):
+            package.language = package.language or text
+        elif tag == "meta" and el.get("name") == "cover":       # EPUB 2
+            cover_id = el.get("content") or ""
         elif tag == "item" and el.get("id") and el.get("href"):
             path, _ = _resolve(opf_path, el.get("href"))
             if path not in names:
                 continue
             manifest[el.get("id")] = path
+            if el.get("media-type") in ("image/jpeg", "image/png"):
+                images[el.get("id")] = path
+                if "cover-image" in (el.get("properties") or "").split():
+                    package.cover = path
             if "nav" in (el.get("properties") or "").split():
                 package.nav = path
             elif el.get("media-type") == "application/x-dtbncx+xml":
                 package.ncx = path
     package.author = ", ".join(authors)
+    package.cover = package.cover or images.get(cover_id)
     for el in root.iter():
         if _localname(el.tag) == "itemref" and el.get("idref") in manifest:
             package.spine.append(manifest[el.get("idref")])
@@ -193,6 +206,8 @@ class EpubBook:
     title: str
     author: str
     chapters: list[tuple[str, str]]     # (title, text), in reading order
+    language: str = "en"
+    cover: tuple[str, bytes] | None = None      # (".jpg" or ".png", data)
 
 
 @dataclass
@@ -285,6 +300,10 @@ def read_epub(data: bytes) -> EpubBook:
         # The table of contents itself is not part of the text.
         paths = [p for p in dict.fromkeys(paths) if p != package.nav]
         docs = [_parse_html(_decode_text(z.read(p))) for p in paths]
+        cover = None
+        if package.cover:
+            data = z.read(package.cover)
+            cover = (".png" if data.startswith(b"\x89PNG") else ".jpg", data)
 
     order = {path: i for i, path in enumerate(paths)}
     cuts: dict[tuple[int, int], str] = {}       # (document, position) -> title
@@ -309,7 +328,7 @@ def read_epub(data: bytes) -> EpubBook:
         if text:
             title = cuts[here] or text.split("\n", 1)[0][:80].strip()
             chapters.append((title, text))
-    return EpubBook(package.title, package.author, chapters)
+    return EpubBook(package.title, package.author, chapters, package.language or "en", cover)
 
 
 def extract_text_from_upload(filename: str, data: bytes) -> str:

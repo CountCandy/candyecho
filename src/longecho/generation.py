@@ -6,7 +6,6 @@ request can stream them and a background worker can simply consume them.
 import asyncio
 import logging
 import random
-import re
 import time
 from collections import deque
 from contextlib import aclosing
@@ -15,7 +14,8 @@ from typing import AsyncGenerator
 import torchaudio
 
 from .audio_output import chunk_to_wav_bytes
-from .drama_markup import HIDDEN_MARKUP, protect_markup
+from .chapters import split_heading
+from .drama_markup import protect_markup
 from .engine_setup import RunSetup, find_engine, setup_run
 from .engines import Engine
 from .job_manager import (
@@ -34,23 +34,6 @@ from .text_segmenter import segment_text
 from .voice_match import describe_selection, voice_match_summary
 
 logger = logging.getLogger(__name__)
-
-
-def _words(text: str) -> str:
-    return " " + " ".join(re.findall(r"\w+", HIDDEN_MARKUP.sub(" ", text).lower())) + " "
-
-
-def split_heading(text: str, title: str) -> tuple[str, str]:
-    """(heading, rest): the opening lines of a chapter that make up its title."""
-    lines = text.split("\n")
-    wanted, taken = _words(title), 0
-    for i, line in enumerate(lines):
-        words = _words(line)
-        if words.strip() and words not in wanted:
-            break
-        if words.strip():
-            taken = i + 1
-    return "\n\n".join(ln for ln in lines[:taken] if ln.strip()), "\n".join(lines[taken:])
 
 
 def prepare_chunks(
@@ -80,8 +63,8 @@ def prepare_chunks(
 
     source_text = text
     if cleaning:
-        heading, body = split_heading(text, title) if title else ("", text)
-        source_text = "\n\n".join(part for part in (heading, cleaning.apply(body)) if part)
+        heading, body = split_heading(text, title) if title else ([], text)
+        source_text = "\n\n".join(part for part in (*heading, cleaning.apply(body)) if part)
     normalized_text = TextNormalizer(level=level).normalize(source_text)
     if engine is None:
         chunks = segment_text(normalized_text)
@@ -336,6 +319,8 @@ async def generate_text(
         "gen_params": settings.sampler_overrides(engine),
         "engine": settings.engine,
         "extra_voices": settings.extra_voices,
+        # Kept so an exported ebook can leave out the same page furniture.
+        "cleaning": settings.cleaning.model_dump() if settings.cleaning else None,
     }
     if label:
         job_settings["label"] = label
