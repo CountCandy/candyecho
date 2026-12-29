@@ -31,7 +31,7 @@ _UPLOAD_CHUNK_BYTES = 1024 * 1024
 _SAFE_VOICE_NAME_RE = re.compile(r"[^A-Za-z0-9 _-]")
 
 
-def _sanitize_voice_name(filename: str) -> str:
+def sanitize_voice_name(filename: str) -> str:
     """Derive a safe voice name from an uploaded filename.
 
     Strips directory components (path traversal), drops the extension, and
@@ -73,7 +73,7 @@ async def upload_voice(
     if not filename.lower().endswith(".wav"):
         raise HTTPException(status_code=400, detail="Only .wav files are supported")
 
-    voice_name = _sanitize_voice_name(filename)
+    voice_name = sanitize_voice_name(filename)
     if not voice_name:
         raise HTTPException(status_code=400, detail="Invalid or empty voice name")
 
@@ -149,7 +149,7 @@ async def rename_voice_endpoint(
     voice_broadcaster: VoiceEventBroadcaster = Depends(get_voice_broadcaster),
 ):
     """Rename a voice (its .wav + cache) and notify connected clients."""
-    new_name = _sanitize_voice_name(body.new_name)
+    new_name = sanitize_voice_name(body.new_name)
     if not new_name:
         raise HTTPException(status_code=400, detail="Invalid or empty voice name")
     if voice_name not in voice_manager.get_voice_names():

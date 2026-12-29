@@ -876,7 +876,7 @@
     bindOutput(advTopP, 'advTopPVal', 2);
     bindOutput(advTopK, 'advTopKVal', 0);
 
-    // ---- hooks for generate.js and books.js -------------------------------
+    // ---- hooks for the other panels ---------------------------------------
 
     window.CandyEngines = {
         // A reason generation cannot start, or null when it can.
@@ -919,6 +919,17 @@
                 if (extras.length) p.extra_voices = extras;
             }
             return p;
+        },
+        // Select a voice made of several clips, with the engine it was made for.
+        useVoices(engineKey, [main, ...rest]) {
+            if (engines[engineKey] && engineSelect.value !== engineKey) {
+                engineSelect.value = engineKey;
+                engineSelect.dispatchEvent(new Event('change'));
+            }
+            extraRefsNames = [...new Set([...extraRefsNames, main, ...rest])];
+            setExtrasFor(main, rest);
+            window.selectVoice(main);
+            renderExtraRefs();
         },
         supportsTags() {
             const e = current();

@@ -6,6 +6,7 @@ Generate coherent audio for arbitrary-length text using Echo-TTS, which has a ~3
 
 - Generate audio for arbitrary-length text
 - **Books and chapters** — import an EPUB or text file, split it into chapters, and queue them to be narrated with the tab closed
+- **Clip finder** — give it hours of recordings and it finds the clips that make the best cloned voice, judged by the output and by your ears
 - **Storyteller export** — a clean ebook and a chaptered audiobook, ready to sync
 - Maintains voice coherence across chunks using blockwise inference
 - Real-time streaming — audio plays as it generates
@@ -687,6 +688,38 @@ read; higher values give more varied delivery and more slips. They are not a
 stable from line to line. How closely it matches comes mostly from the reference
 clips.
 
+### Finding the best clips automatically
+
+**🔎 Find the best clips for a voice** takes recordings of one person, from a
+handful of clips to many hours, and works out which parts make the best cloned
+voice. It runs in the background:
+
+1. **Cut.** The recordings are cut at pauses into 10-28 second clips. Files that
+   are already clip-sized are taken whole. Clips with background noise or
+   distortion are dropped; muffled or uneven ones score lower.
+2. **Check the speaker.** Clips of anyone other than the main speaker, or with two
+   voices in them, are dropped.
+3. **Transcribe.** Each clip is transcribed by Whisper and checked by a second,
+   different model. Where the two disagree a lot the speech is unclear, and a wrong
+   transcript would hurt the clone, so the clip is dropped.
+4. **Audition.** Drama 3 speaks the same test lines, with the same seeds, from each
+   of the best clips. The *output* is scored on how close it is to the speaker, how
+   steady that is from take to take, and whether the words are right. The best clip
+   is then tried together with others, for as long as adding one helps.
+5. **You choose.** The three best sets are played side by side in random order with
+   the scores hidden, because a measurement is not a pair of ears. Saving your
+   choice adds the clips to the voice library with their transcripts and selects
+   them, extra reference clips included.
+
+The quick setting auditions 8 clips with 2 takes per line, the thorough one 16 with
+4. Lines from your own book, direction tags included, give the truest answer. A
+stopped or failed search continues where it was, and the clips it cut can be saved
+even without auditions. It reads most audio and video formats, using the `ffmpeg`
+command. A copy of the recordings, about 320 MB per hour, is kept in `clip_finder/`
+(`CANDYECHO_CLIPS_DIR`) until you delete the search.
+
+Transcripts are made by speech recognition, so read the winner's through once.
+
 ### Auditioning clips
 
 Not every clip clones equally well, and more clips is not always better. With
@@ -906,10 +939,13 @@ candyecho/
 │   │   ├── jobs.py                #   saved batches, downloads, subtitles, chunk redo
 │   │   ├── books.py               #   books, chapters and the queue
 │   │   ├── engines.py             #   Drama 3: status, downloads, servers, tag enhancer
-│   │   ├── audition.py            #   which reference clips clone best
+│   │   ├── audition.py            #   comparing clips you already have
+│   │   ├── clip_finder.py         #   finding clips in recordings
 │   │   └── openai_api.py          #   OpenAI-compatible API
 │   ├── schemas.py                 # Request bodies
 │   ├── generation.py              # Runs a job from text to audio on disk
+│   ├── clip_analysis.py           # Cuts recordings into clips and measures them
+│   ├── clip_finder.py             # Finds the clips that make the best voice
 │   ├── chapters.py                # Splits text into chapters
 │   ├── book_store.py              # Books and chapter scripts on disk
 │   ├── chapter_queue.py           # Narrates chapters in the background
