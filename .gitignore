@@ -25,4 +25,5 @@ models/
 logs/
 engines.json
 voice_library/*.transcript.txt
+voice_library/characters.json
 candyecho-settings.json

@@ -1,7 +1,8 @@
 """Request bodies accepted by the HTTP API."""
 import logging
+from typing import Annotated
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
 from .engines import ECHO_KEY, Engine
 from .tag_enhancer import MAX_GUIDANCE_CHARS
@@ -275,3 +276,23 @@ class EditScriptRequest(BaseModel):
     text: str = Field(..., min_length=1, max_length=MAX_TEXT_CHARS)
     instruction: str = Field(..., min_length=1, max_length=4000)
     title: str = Field("", max_length=300)
+
+
+# Shown on the page only, so anything printable goes; spaces around it do not count.
+CharacterName = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80, pattern=r"^[^\x00-\x1f]+$")
+]
+
+
+class NewCharacterRequest(BaseModel):
+    name: CharacterName
+
+
+class RenameCharacterRequest(BaseModel):
+    name: str = Field(..., max_length=80)
+    new_name: CharacterName
+
+
+class MoveClipsRequest(BaseModel):
+    voices: list[str] = Field(..., min_length=1, max_length=10_000)
+    character: str = Field("", max_length=80)       # empty: unsorted

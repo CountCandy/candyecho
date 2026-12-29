@@ -57,7 +57,8 @@ from echo_tts import load_model_from_hf
 src/longecho/
 ├── main.py                     # App startup (lifespan), web page, router wiring
 ├── routes/                     # HTTP endpoints: voices, text, engines, audition,
-│                               #   clip_finder, generate, jobs, books, llm, notifications, openai_api
+│                               #   characters, clip_finder, generate, jobs, books, llm, notifications,
+│                               #   openai_api
 ├── dependencies.py             # FastAPI dependencies (objects on app.state)
 ├── schemas.py                  # Request bodies, MAX_TEXT_CHARS
 ├── sse.py                      # Server-sent event formatting
@@ -82,6 +83,7 @@ src/longecho/
 ├── take_verification.py        # Best-of-N and speaker model configuration and loading
 ├── transcript_verifier.py      # Best-of-N scoring
 ├── voice_match.py              # Rating output against the voice sample
+├── characters.py               # Which character each clip belongs to (stdlib only)
 ├── voice_manager.py            # Voice preprocessing & caching
 ├── file_watcher.py             # voice_library/ auto-detection
 ├── voice_event_broadcaster.py  # SSE voice events
@@ -239,5 +241,6 @@ the page polls progress files while they are being written.
 
 - Voice `.wav` files go in `voice_library/`
 - Voices can be added at runtime: upload a `.wav` via the web UI (`POST /voices`) or drop one into `voice_library/` (directory watcher)
+- A clip's name is its identity everywhere (sets, books, jobs), so names are unique across characters. Characters are labels in `voice_library/characters.json`, not folders: never move the `.wav` files to sort them
 - Preprocessed voices are cached as `.pkl` files
 - Cache invalidates automatically if `.wav` file changes

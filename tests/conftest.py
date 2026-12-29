@@ -30,3 +30,4 @@ def no_speaker_model_download():
 def keep_books_out_of_the_checkout(tmp_path, monkeypatch):
     monkeypatch.setenv("CANDYECHO_BOOKS_DIR", str(tmp_path / "books"))
     monkeypatch.setenv("CANDYECHO_CLIPS_DIR", str(tmp_path / "clip_finder"))
+    monkeypatch.setenv("CANDYECHO_CHARACTERS", str(tmp_path / "characters.json"))

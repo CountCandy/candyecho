@@ -27,7 +27,8 @@
         const known = !choice || sets.some((s) => s.choice === choice) || voices.includes(choice);
         select.replaceChildren(option(''), ...(known ? [] : [option(choice)]));
         if (sets.length) select.append(group('Voice sets', sets.map((s) => s.choice)));
-        select.append(group('Single voices', [...voices].sort((a, b) => a.localeCompare(b))));
+        if (characters.length) select.append(...voiceOptions(voices, option));
+        else select.append(group('Single voices', alpha(voices)));
         select.value = choice;
     }
 
@@ -93,38 +94,40 @@
         changed(await requestJson('/voice-sets'));
     }
 
-    async function save() {
+    function saveCurrent() {
         if (!selectedVoice) throw new Error('Choose a voice in the side column first');
         const { extra_voices: extras = [] } = window.CandyEngines.payload();
         const mine = sets.find((s) => s.voice === selectedVoice);
-        const name = window.prompt(
-            `Name for ${selectedVoice}${clips(extras.length)} as a voice set:`, mine ? mine.name : selectedVoice,
-        );
+        return save(selectedVoice, extras, mine ? mine.name : selectedVoice);
+    }
+
+    async function save(voice, extras, suggestion) {
+        const name = window.prompt(`Name for ${voice}${clips(extras.length)} as a voice set:`, suggestion);
         if (name === null || !name.trim()) return;
         const old = sets.find((s) => s.name.toLowerCase() === name.trim().toLowerCase());
         if (old && !window.confirm(`Replace the voice set "${old.name}"? Every chapter that uses it gets the new one.`)) return;
         changed(await requestJson('/voice-sets', {
             method: 'PUT',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ name: name.trim(), voice: selectedVoice, extra_voices: extras }),
+            body: JSON.stringify({ name: name.trim(), voice, extra_voices: extras }),
         }));
         showToast(`Voice set '${name.trim()}' saved. Give it to chapters on the Books tab`, 'success');
     }
 
     for (const id of ['voiceSetSave', 'voiceSetSaveHere']) {
-        $(id).addEventListener('click', () => save().catch((error) => showToast(error.message, 'error')));
+        $(id).addEventListener('click', () => (async () => saveCurrent())().catch((error) => showToast(error.message, 'error')));
     }
     document.addEventListener('candy:voice-renamed', () => load().catch(() => {}));
 
     // The library arrives after the books do, and grows: "missing" may not be true for long.
     let library = '';
     document.addEventListener('candy:voice', () => {
-        const now = voices.join('\n');
+        const now = voices.map((v) => `${v}\t${characterOf[v] || ''}`).join('\n');
         if (now === library) return;
         library = now;
         document.dispatchEvent(new CustomEvent('candy:cast'));
     });
 
-    window.CandyCast = { fill, label, picker };
+    window.CandyCast = { fill, label, picker, save };
     load().catch((error) => console.error('Could not load the voice sets:', error));
 })();

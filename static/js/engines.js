@@ -337,9 +337,13 @@
         const q = query.trim().toLowerCase();
         if (q) {
             const starts = pool.filter((n) => n.toLowerCase().startsWith(q));
-            const inside = pool.filter((n) => !n.toLowerCase().startsWith(q) && n.toLowerCase().includes(q));
+            const inside = pool.filter((n) => !n.toLowerCase().startsWith(q)
+                && (n.toLowerCase().includes(q) || (characterOf[n] || '').toLowerCase().includes(q)));
             return { names: starts.concat(inside), suggested: false };
         }
+        // Clips filed under the same character are the surest guess.
+        const siblings = characterOf[voice] ? alpha(pool.filter((n) => characterOf[n] === characterOf[voice])) : [];
+        if (siblings.length) return { names: siblings, suggested: true };
         const stem = nameStem(voice);
         const alike = stem.length >= 3 ? pool.filter((n) => nameStem(n) === stem) : [];
         return { names: alike, suggested: true };
@@ -367,7 +371,7 @@
         if (suggested) {
             const hint = document.createElement('span');
             hint.className = 'extra-refs-hint';
-            hint.textContent = 'Named alike:';
+            hint.textContent = characterOf[voice] ? `More of ${characterOf[voice]}:` : 'Named alike:';
             extraRefsMatches.appendChild(hint);
         }
         for (const name of names.slice(0, MATCHES_SHOWN)) {
@@ -774,6 +778,12 @@
     document.addEventListener('candy:voice', () => {
         loadTranscript(false);
         if (isRemote() && activeVoice() !== extraRefsVoice) loadVoiceNames();
+    });
+
+    // Clips were added, removed or sorted differently.
+    document.addEventListener('candy:library', () => {
+        extraRefsNames = [...voices];
+        renderExtraRefs();
     });
 
     // ---- tag enhancer -----------------------------------------------------
