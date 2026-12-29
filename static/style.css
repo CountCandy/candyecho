@@ -666,6 +666,10 @@ h1 {
     color: inherit;
 }
 
+.book-actions + .adv-hint {
+    margin-top: 10px;
+}
+
 .adv-hint:empty {
     display: none;
 }
@@ -1492,7 +1496,7 @@ h1 {
 
 .chapter-row {
     display: grid;
-    grid-template-columns: auto 26px minmax(130px, 1fr) minmax(0, 210px) 212px;
+    grid-template-columns: auto 26px minmax(130px, 1fr) minmax(0, 150px) minmax(0, 176px) 212px;
     align-items: center;
     gap: 8px;
     padding: 6px 12px;
@@ -1539,6 +1543,43 @@ h1 {
 
 .chapter-title:is(input):hover {
     border-color: var(--line);
+}
+
+/* Quiet until pointed at, unless the chapter has a voice of its own. */
+.chapter-voice {
+    padding-block: 5px;
+    border-color: transparent;
+    background-color: transparent;
+    color: var(--ink-soft);
+    font-size: 14px;
+}
+
+.chapter-voice:has(option:checked:not([value=""])) {
+    color: var(--accent);
+    font-weight: 600;
+}
+
+.cast-bulk > input {
+    flex: 0 1 150px;
+    width: auto;
+}
+
+.cast-bulk > select {
+    flex: 0 1 240px;
+    width: auto;
+}
+
+.voice-set {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 12px;
+    padding: 7px 0;
+}
+
+.voice-set > span {
+    flex: 1 1 140px;
+    color: var(--ink-soft);
 }
 
 .chapter-state {
@@ -2058,6 +2099,14 @@ h1 {
     to { opacity: 0; }
 }
 
+/* Laptops: the side column is there, but little room is left for titles. */
+@media (min-width: 1081px) and (max-width: 1500px) {
+    .chapter-row {
+        grid-template-columns: auto 22px minmax(130px, 1fr) 122px minmax(0, 148px) 206px;
+        gap: 6px;
+    }
+}
+
 /* --- Smaller screens ------------------------------------------------------- */
 
 @media (max-width: 1080px) {
@@ -2140,6 +2189,7 @@ h1 {
         grid-template-columns: auto 22px minmax(0, 1fr);
     }
 
+    .chapter-voice,
     .chapter-state,
     .chapter-row .chapter-actions {
         grid-column: 3;

@@ -245,6 +245,19 @@ class NotificationSettings(BaseModel):
     phone: str = Field("", max_length=300)
 
 
+class ChapterVoiceRequest(BaseModel):
+    chapter_ids: list[str] = Field(..., min_length=1, max_length=10_000)
+    # A voice, "set:<id>", or empty for the one chosen on the page.
+    voice: str = Field("", max_length=300)
+
+
+class VoiceSetRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=80)
+    voice: str = Field(..., min_length=1, max_length=300)
+    # More clips of the same speaker, for engines that take several.
+    extra_voices: list[str] = Field(default_factory=list, max_length=16)
+
+
 class MoveChapterRequest(BaseModel):
     by: int = Field(..., ge=-10_000, le=10_000)     # places later in the book; negative: earlier
 

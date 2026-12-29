@@ -8,7 +8,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 
-from ..book_store import Book, BookStore, Chapter, chapter_state
+from ..book_store import Book, BookStore, Chapter
 from ..chapter_queue import ChapterQueue, QueueItem
 from ..chapters import (
     ChapterText,
@@ -22,6 +22,7 @@ from ..engine_setup import find_engine
 from ..remote_engines import EngineError
 from ..schemas import (
     MAX_TEXT_CHARS,
+    ChapterVoiceRequest,
     ExportRequest,
     MoveChapterRequest,
     NewBookRequest,
@@ -29,6 +30,7 @@ from ..schemas import (
     SplitChapterRequest,
     UpdateBookRequest,
     UpdateChapterRequest,
+    VoiceSetRequest,
 )
 from ..storyteller_export import Exporter, collect
 from ..text_extractor import extract_text_from_upload, read_epub
@@ -44,7 +46,10 @@ router = APIRouter()
 
 def _describe_chapter(chapter: Chapter, books: BookStore, queue: ChapterQueue, book_id: str) -> dict:
     job = books.job_for(chapter)
-    state = chapter_state(chapter, job)
+    state = books.state_of(chapter, job)
+    changed = None
+    if state == "changed":
+        changed = "voice" if job.source_text == chapter.text else "text"
     if queue.is_running(book_id, chapter.id):
         state = "running"
     elif any(item.key == (book_id, chapter.id) for item in queue.items):
@@ -56,7 +61,11 @@ def _describe_chapter(chapter: Chapter, books: BookStore, queue: ChapterQueue, b
         "chars": len(chapter.text),
         "narrate": chapter.narrate,
         "state": state,
+        # What about it is newer than its audio: "text", "voice", or null.
+        "changed": changed,
         "error": chapter.error,
+        # The choice made for this chapter; "voice" is what its audio has.
+        "voice_choice": chapter.voice,
         "job_id": job.id if job else None,
         "voice": job.voice if job else None,
         "done": job.done_count if job else 0,
@@ -393,6 +402,66 @@ async def merge_chapter(
 
 
 # ---------------------------------------------------------------------------
+# Who reads what
+# ---------------------------------------------------------------------------
+
+def _describe_sets(books: BookStore) -> dict:
+    return {
+        "voice_sets": [
+            {"choice": s.choice, "name": s.name, "voice": s.voice, "extra_voices": s.extra_voices}
+            for s in books.voice_sets.list()
+        ]
+    }
+
+
+@router.post("/books/{book_id}/voices")
+async def set_chapter_voices(
+    book_id: str,
+    body: ChapterVoiceRequest,
+    request: Request,
+    books: BookStore = Depends(get_books),
+    queue: ChapterQueue = Depends(get_queue),
+):
+    """Choose who reads some chapters. Queued ones are read by whoever is chosen by then."""
+    for chapter_id in body.chapter_ids:
+        await _load_chapter(books, book_id, chapter_id)
+    known = body.voice in request.app.state.voice_manager.get_voice_names()
+    if body.voice and not known and books.voice_sets.get(body.voice) is None:
+        raise HTTPException(status_code=404, detail="That voice or voice set does not exist")
+    _refuse_while_running(queue, book_id, *body.chapter_ids)
+    book = await asyncio.to_thread(books.set_voice, book_id, body.chapter_ids, body.voice)
+    return await _reply(book, books, queue)
+
+
+@router.get("/voice-sets")
+async def list_voice_sets(books: BookStore = Depends(get_books)):
+    return _describe_sets(books)
+
+
+@router.put("/voice-sets")
+async def save_voice_set(
+    body: VoiceSetRequest, request: Request, books: BookStore = Depends(get_books)
+):
+    """Save a voice and its extra clips under a name, replacing a set of that name."""
+    name = body.name.strip()
+    if not name:
+        raise HTTPException(status_code=422, detail="Give the voice set a name")
+    known = request.app.state.voice_manager.get_voice_names()
+    for voice in (body.voice, *body.extra_voices):
+        if voice not in known:
+            raise HTTPException(status_code=404, detail=f"Voice '{voice}' not found")
+    saved = await asyncio.to_thread(books.voice_sets.put, name, body.voice, body.extra_voices)
+    return {"choice": saved.choice, **_describe_sets(books)}
+
+
+@router.delete("/voice-sets/{choice}")
+async def delete_voice_set(choice: str, books: BookStore = Depends(get_books)):
+    """Delete a set, not its clips. Its chapters go back to the voice on the page."""
+    await asyncio.to_thread(books.delete_voice_set, choice)
+    return _describe_sets(books)
+
+
+# ---------------------------------------------------------------------------
 # Export for Storyteller
 # ---------------------------------------------------------------------------
 
@@ -460,6 +529,19 @@ async def get_queue_state(queue: ChapterQueue = Depends(get_queue)):
     return queue.snapshot()
 
 
+def _check_voices(chapters: list[Chapter], books: BookStore, request: Request) -> None:
+    """Refuse chapters whose own voice is missing now, not hours into the night."""
+    known = set(request.app.state.voice_manager.get_voice_names())
+    for chapter in chapters:
+        voice, extras = books.speaker_for(chapter) or ("", [])
+        gone = [name for name in (voice, *extras) if name and name not in known]
+        if gone:
+            raise HTTPException(
+                status_code=409,
+                detail=f"'{chapter.title}' is to be read by '{gone[0]}', which is no longer in the voice library",
+            )
+
+
 def _to_polish(book: Book, books: BookStore, chapter_ids: list[str] | None) -> list[Chapter]:
     """Finished chapters to run the quality pass on.
 
@@ -509,7 +591,7 @@ async def queue_chapters(
         chapters = await asyncio.to_thread(_to_polish, book, books, body.chapter_ids)
     elif body.chapter_ids is None:
         def needs_audio(chapter: Chapter) -> bool:
-            return chapter.narrate and chapter_state(chapter, books.job_for(chapter)) != "done"
+            return chapter.narrate and books.state_of(chapter, books.job_for(chapter)) != "done"
 
         chapters = await asyncio.to_thread(lambda: [c for c in book.chapters if needs_audio(c)])
     else:
@@ -521,6 +603,8 @@ async def queue_chapters(
             detail="No finished chapters to go over" if body.polish_only else "No chapters need narrating",
         )
 
+    if not body.polish_only:
+        _check_voices(chapters, books, request)
     items = [
         QueueItem(
             book.id, c.id, f"{book.title} · {c.title}", settings.model_dump(),

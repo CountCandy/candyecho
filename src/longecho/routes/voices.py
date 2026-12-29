@@ -163,6 +163,8 @@ async def rename_voice_endpoint(
         raise HTTPException(status_code=409, detail=str(e))
 
     request.app.state.transcripts.rename(voice_name, new_name)
+    await asyncio.to_thread(request.app.state.books.rename_voice, voice_name, new_name)
+    request.app.state.chapter_queue.rename_voice(voice_name, new_name)
     voice_broadcaster.broadcast({"type": "renamed", "old": voice_name, "new": new_name})
     logger.info(f"Voice '{voice_name}' renamed to '{new_name}'")
     return {"status": "ok", "old": voice_name, "new": new_name}

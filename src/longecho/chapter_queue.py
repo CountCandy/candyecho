@@ -21,7 +21,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .book_store import Book, BookStore, Chapter, chapter_state
+from .book_store import Book, BookStore, Chapter, Speaker, chapter_state, speaks_as
 from .engine_setup import find_engine
 from .engines import ECHO_KEY
 from .files import read_text, write_atomic
@@ -30,6 +30,7 @@ from .job_manager import Job, JobBusy
 from .quality_pass import polish_job
 from .remote_engines import EngineError, SetupError
 from .schemas import GenerationSettings
+from .voice_sets import renamed
 
 logger = logging.getLogger(__name__)
 
@@ -90,17 +91,21 @@ def can_continue(job: Job | None, chapter: Chapter, settings: GenerationSettings
         job is not None
         and not job.complete
         and job.source_text == chapter.text
-        and job.voice == settings.voice
         and (job.settings or {}).get("engine", ECHO_KEY) == settings.engine
+        and job.voice == settings.voice
+        # Nor may a chapter go on in the same voice made from other clips.
+        and speaks_as(chapter, job, (settings.voice, settings.extra_voices))
     )
 
 
-def _is_narrated(item: QueueItem, chapter: Chapter | None, job: Job | None) -> bool:
+def _is_narrated(
+    item: QueueItem, chapter: Chapter | None, job: Job | None, speaker: Speaker | None
+) -> bool:
     """Whether the audio the chapter needs is there, so that only checking it is left."""
     if chapter is None or job is None or not job.complete or item.restart:
         return False
     # An edited chapter still has the audio of its old text.
-    return item.polish_only or chapter_state(chapter, job) == "done"
+    return item.polish_only or chapter_state(chapter, job, speaker) == "done"
 
 
 class ChapterQueue:
@@ -194,6 +199,15 @@ class ChapterQueue:
         self._save()
         if self.is_running(book_id, chapter_id):
             self._stop_current()
+
+    def rename_voice(self, old: str, new: str) -> None:
+        """Follow a renamed voice in what is still waiting."""
+        for item in self.items:
+            settings = item.settings
+            if settings.get("voice") == old:
+                settings["voice"] = new
+            settings["extra_voices"] = renamed(settings.get("extra_voices") or [], old, new)
+        self._save()
 
     def pause(self) -> None:
         """Stop after the chunk being generated; the chapter keeps its place."""
@@ -311,7 +325,8 @@ class ChapterQueue:
                 return await self._narrate(item)
             except Exception as e:
                 chapter, job = await asyncio.to_thread(self._look_up, item)
-                narrated = _is_narrated(item, chapter, job)
+                speaker = self._books.speaker_for(chapter) if chapter else None
+                narrated = _is_narrated(item, chapter, job, speaker)
                 done = job.done_count if job is not None else 0
                 if done > reached:
                     attempt = 0         # it got further: a new hiccup, not the old one
@@ -384,6 +399,12 @@ class ChapterQueue:
     async def _narrate(self, item: QueueItem) -> bool:
         """Generate a chapter and go over it. False if stopped but still wanted."""
         settings = GenerationSettings(**item.settings)
+        # The chapter's own voice, as chosen by now rather than when it was queued. Looked
+        # up once: a set edited meanwhile must not have the chapter narrated all over.
+        chapter, _job = await asyncio.to_thread(self._look_up, item)
+        speaker = self._books.speaker_for(chapter) if chapter else None
+        if speaker:
+            settings = settings.model_copy(update={"voice": speaker[0], "extra_voices": speaker[1]})
         while True:
             try:
                 book = await asyncio.to_thread(self._books.load, item.book_id)
@@ -391,7 +412,7 @@ class ChapterQueue:
             except KeyError:
                 return True         # deleted or merged away while it waited
             job = await asyncio.to_thread(self._books.job_for, chapter)
-            narrated = _is_narrated(item, chapter, job)
+            narrated = _is_narrated(item, chapter, job, speaker)
             if item.polish_only and not narrated:
                 raise SetupError("This chapter has no finished audio to go over")
             if narrated and (job.review is not None or not (settings.polish or item.polish_only)):
@@ -448,7 +469,8 @@ class ChapterQueue:
                 if kind == "start":
                     self._generation = (generator, event["generation_id"])
                     self._books.update_chapter(
-                        item.book_id, item.chapter_id, job_id=event["job_id"], error=None
+                        item.book_id, item.chapter_id, job_id=event["job_id"], error=None,
+                        made_with=[settings.voice, settings.extra_voices],
                     )
                     if item.restart:
                         # From here on an interruption continues this batch.

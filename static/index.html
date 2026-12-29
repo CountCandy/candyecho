@@ -200,6 +200,22 @@
                             <button type="button" id="polishAll" class="mini-btn" hidden></button>
                             <span id="queueWith" class="adv-hint"></span>
                         </p>
+                        <details id="castPanel" class="fold">
+                            <summary data-icon="mic">Voices by chapter <span id="castCount" class="enhance-notes-flag"></span></summary>
+                            <p class="adv-hint">Each chapter below has its own voice menu. "Default voice" is the one chosen in the side column. To read a chapter from several samples of a speaker, save them as a voice set. Echo clones from a single clip, so with Echo only a set's main voice counts.</p>
+                            <div class="book-actions cast-bulk">
+                                <label for="castChapters">Chapters</label>
+                                <input type="text" id="castChapters" placeholder="1-5, 8 or all" autocomplete="off">
+                                <label for="castVoice">read by</label>
+                                <select id="castVoice"></select>
+                                <button type="button" id="castApply" class="mini-btn" data-icon="check">Apply</button>
+                            </div>
+                            <h4>Voice sets</h4>
+                            <p id="voiceSetNone" class="adv-hint">None yet. In the side column, choose a voice and add its extra reference clips, then save them here under a name.</p>
+                            <div id="voiceSetList"></div>
+                            <p class="book-actions"><button type="button" id="voiceSetSave" class="mini-btn" data-icon="save">Save the side column's voice as a set</button></p>
+                            <p class="adv-hint">Voices differ in loudness. With more than one in a book, tick <em>Normalize volume</em> under Text and sound.</p>
+                        </details>
                         <div id="chapterList" class="chapter-list"></div>
                         <p class="book-actions">
                             <button type="button" id="chaptersAdd" class="mini-btn" title="Each file becomes a chapter at the end of this book" data-icon="file">Add chapters (.txt files)</button>
@@ -553,6 +569,7 @@
                         <p class="adv-reset transcript-actions">
                             <button type="button" id="auditionBtn" class="mini-btn" title="Generate the same line from each clip and from combinations, and measure which sounds most like the speaker." data-icon="headphones">Audition these clips</button>
                             <button type="button" id="auditionClear" class="mini-btn" hidden title="Remove the audition results. They are also cleared when you start a generation." data-icon="close">Clear results</button>
+                            <button type="button" id="voiceSetSaveHere" class="mini-btn" title="Keep this voice and its clips under a name, to give to chapters of a book" data-icon="save">Save as a voice set</button>
                             <span id="auditionState" class="enhance-state" aria-live="polite"></span>
                         </p>
                         <div id="auditionResults" class="audition-results" hidden></div>
@@ -720,6 +737,7 @@
     <script src="/static/js/generate.js"></script>
     <script src="/static/js/jobs.js"></script>
     <script src="/static/js/engines.js"></script>
+    <script src="/static/js/cast.js"></script>
     <script src="/static/js/books.js"></script>
     <script src="/static/js/llm.js"></script>
     <script src="/static/js/clips.js"></script>
