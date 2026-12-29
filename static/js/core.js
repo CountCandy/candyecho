@@ -89,7 +89,7 @@ for (const link of document.querySelectorAll('[data-go]')) {
 }
 
 // --- Colours. index.html applies the saved choice before the first paint. ---
-const THEMES = { cherry: 'Black cherry', peppermint: 'Peppermint', caramel: 'Salted caramel' };
+const THEMES = { turquoise: 'Turquoise', cherry: 'Black cherry', peppermint: 'Peppermint', caramel: 'Salted caramel' };
 const themePicker = document.getElementById('themePicker');
 
 function setTheme(theme) {

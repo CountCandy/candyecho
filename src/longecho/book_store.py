@@ -189,6 +189,32 @@ class BookStore:
             self._save(book)
             return book
 
+    def add_chapters(self, book_id: str, parts: Iterable[ChapterText]) -> Book:
+        """Append chapters to the end of a book."""
+        with self._lock:
+            book = self.load(book_id)
+            book.chapters.extend(_new_chapter(p) for p in parts)
+            self._save(book)
+            return book
+
+    def move_chapter(self, book_id: str, chapter_id: str, by: int) -> Book:
+        """Move a chapter ``by`` places, stopping at either end of the book."""
+        with self._lock:
+            book = self.load(book_id)
+            i = book.index_of(chapter_id)
+            chapter = book.chapters.pop(i)
+            book.chapters.insert(max(0, i + by), chapter)
+            self._save(book)
+            return book
+
+    def delete_chapter(self, book_id: str, chapter_id: str) -> Book:
+        """Take a chapter out. Its audio stays in the saved batches."""
+        with self._lock:
+            book = self.load(book_id)
+            book.chapters.pop(book.index_of(chapter_id))
+            self._save(book)
+            return book
+
     def merge_into_previous(self, book_id: str, chapter_id: str) -> Book:
         """Append a chapter to the one before it. Raises ValueError for the first."""
         with self._lock:

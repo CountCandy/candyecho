@@ -3,19 +3,27 @@ import asyncio
 import logging
 import re
 from pathlib import PurePath
+from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, Response
 
 from ..book_store import Book, BookStore, Chapter, chapter_state
 from ..chapter_queue import ChapterQueue, QueueItem
-from ..chapters import ChapterText, narrated_by_default, split_chapters
+from ..chapters import (
+    ChapterText,
+    chapter_from_file,
+    file_order,
+    narrated_by_default,
+    split_chapters,
+)
 from ..dependencies import get_books, get_exporter, get_queue
 from ..engine_setup import find_engine
 from ..remote_engines import EngineError
 from ..schemas import (
     MAX_TEXT_CHARS,
     ExportRequest,
+    MoveChapterRequest,
     NewBookRequest,
     QueueRequest,
     SplitChapterRequest,
@@ -41,6 +49,7 @@ def _describe_chapter(chapter: Chapter, books: BookStore, queue: ChapterQueue, b
         state = "running"
     elif any(item.key == (book_id, chapter.id) for item in queue.items):
         state = "queued"
+    made = [c for c in job.chunks if c.done and c.seconds] if job else []
     return {
         "id": chapter.id,
         "title": chapter.title,
@@ -53,9 +62,17 @@ def _describe_chapter(chapter: Chapter, books: BookStore, queue: ChapterQueue, b
         "done": job.done_count if job else 0,
         "total": job.total if job else 0,
         "audio_duration": round(job.audio_duration, 1) if job else 0,
+        # How much text took how long to narrate, for an estimate of the rest.
+        "made_chars": sum(len(c.text) for c in made),
+        "made_seconds": round(sum(c.seconds for c in made), 1),
         # Null until the quality pass has gone over the chapter.
         "review": job.summary()["review"] if job else None,
     }
+
+
+def _file_name(title: str) -> str:
+    """A title as a file name that Windows accepts too."""
+    return " ".join(re.sub(r'[<>:"/\\|?*\x00-\x1f]', " ", title).split()).strip(" .")[:120] or "Untitled"
 
 
 def _describe(book: Book, books: BookStore, queue: ChapterQueue) -> dict:
@@ -172,6 +189,49 @@ async def import_book(
     return await _reply(book, books, queue)
 
 
+# More than any book has; a slip of the hand in the file picker might.
+MAX_CHAPTER_FILES = 500
+
+
+async def _read_chapter_files(files: list[UploadFile]) -> list[ChapterText]:
+    """One chapter per .txt, in reading order whatever order they were picked in."""
+    if len(files) > MAX_CHAPTER_FILES:
+        raise HTTPException(status_code=413, detail=f"That is more than {MAX_CHAPTER_FILES} files")
+    parts = []
+    for file in sorted(files, key=lambda f: file_order(f.filename or "")):
+        name = PurePath(file.filename or "").name
+        if not name.lower().endswith(".txt"):
+            raise HTTPException(
+                status_code=400, detail=f"'{name}' is not a .txt file. An .epub is imported as a whole book."
+            )
+        try:
+            text = await asyncio.to_thread(extract_text_from_upload, name, await read_upload(file))
+        except HTTPException as e:
+            raise HTTPException(status_code=e.status_code, detail=f"{name}: {e.detail}")
+        if not text.strip():
+            raise HTTPException(status_code=422, detail=f"'{name}' has no text in it")
+        if len(text) > MAX_TEXT_CHARS:
+            raise HTTPException(
+                status_code=413,
+                detail=f"'{name}' has {len(text):,} characters; the limit is {MAX_TEXT_CHARS:,}.",
+            )
+        parts.append(chapter_from_file(name, text))
+    return parts
+
+
+@router.post("/books/import-chapters")
+async def import_chapters(
+    files: list[UploadFile] = File(...),
+    title: str = Form("", max_length=300),
+    books: BookStore = Depends(get_books),
+    queue: ChapterQueue = Depends(get_queue),
+):
+    """Make a book from .txt files that each hold one chapter."""
+    parts = await _read_chapter_files(files)
+    book = await asyncio.to_thread(books.create, title.strip() or "Untitled", "", parts)
+    return await _reply(book, books, queue)
+
+
 @router.get("/books/{book_id}")
 async def get_book(
     book_id: str, books: BookStore = Depends(get_books), queue: ChapterQueue = Depends(get_queue)
@@ -213,6 +273,20 @@ async def delete_book(
 # Chapters
 # ---------------------------------------------------------------------------
 
+@router.post("/books/{book_id}/chapters")
+async def add_chapters(
+    book_id: str,
+    files: list[UploadFile] = File(...),
+    books: BookStore = Depends(get_books),
+    queue: ChapterQueue = Depends(get_queue),
+):
+    """Add .txt files to the end of a book, each as a chapter."""
+    await _load(books, book_id)
+    parts = await _read_chapter_files(files)
+    book = await asyncio.to_thread(books.add_chapters, book_id, parts)
+    return await _reply(book, books, queue)
+
+
 @router.get("/books/{book_id}/chapters/{chapter_id}")
 async def get_chapter(book_id: str, chapter_id: str, books: BookStore = Depends(get_books)):
     """One chapter's script."""
@@ -234,6 +308,52 @@ async def update_chapter(
     if "text" in changes:
         _refuse_while_running(queue, book_id, chapter_id)
     book = await asyncio.to_thread(books.update_chapter, book_id, chapter_id, **changes)
+    return await _reply(book, books, queue)
+
+
+@router.get("/books/{book_id}/chapters/{chapter_id}/text")
+async def download_chapter_text(book_id: str, chapter_id: str, books: BookStore = Depends(get_books)):
+    """A chapter's script as a .txt file, numbered by its place in the book."""
+    book, chapter = await _load_chapter(books, book_id, chapter_id)
+    digits = max(2, len(str(len(book.chapters))))
+    name = f"{book.index_of(chapter_id) + 1:0{digits}} - {_file_name(chapter.title)}.txt"
+    return Response(
+        chapter.text,
+        media_type="text/plain; charset=utf-8",
+        headers={
+            "Content-Disposition": f"attachment; filename*=utf-8''{quote(name)}", "Cache-Control": "no-store",
+        },
+    )
+
+
+@router.post("/books/{book_id}/chapters/{chapter_id}/move")
+async def move_chapter(
+    book_id: str,
+    chapter_id: str,
+    body: MoveChapterRequest,
+    books: BookStore = Depends(get_books),
+    queue: ChapterQueue = Depends(get_queue),
+):
+    """Move a chapter earlier or later. The queue keeps the order it was given."""
+    await _load_chapter(books, book_id, chapter_id)
+    book = await asyncio.to_thread(books.move_chapter, book_id, chapter_id, body.by)
+    return await _reply(book, books, queue)
+
+
+@router.delete("/books/{book_id}/chapters/{chapter_id}")
+async def delete_chapter(
+    book_id: str,
+    chapter_id: str,
+    books: BookStore = Depends(get_books),
+    queue: ChapterQueue = Depends(get_queue),
+):
+    """Take a chapter out of a book. Finished audio stays in the saved batches."""
+    book, _ = await _load_chapter(books, book_id, chapter_id)
+    _refuse_while_running(queue, book_id, chapter_id)
+    if len(book.chapters) == 1:
+        raise HTTPException(status_code=409, detail="A book needs a chapter. Delete the book instead.")
+    queue.remove(book_id, chapter_id)
+    book = await asyncio.to_thread(books.delete_chapter, book_id, chapter_id)
     return await _reply(book, books, queue)
 
 
@@ -323,7 +443,7 @@ async def download_export(
     if path is None:
         raise HTTPException(status_code=404, detail="Export this book first")
     # Both files share a name, which is how they stay together in a folder.
-    name = " ".join(re.sub(r'[<>:"/\\|?*\x00-\x1f]', " ", book.title).split()).strip(" .")[:120] or "book"
+    name = _file_name(book.title)
     return FileResponse(
         path,
         media_type="application/epub+zip" if kind == "ebook" else "audio/mp4",

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="cherry">
+<html lang="en" data-theme="turquoise">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -10,9 +10,9 @@
         // Before the first paint, so the page never flashes in the wrong colours.
         (() => {
             const saved = localStorage.getItem('theme');
-            const renamed = { candy: 'cherry', light: 'peppermint', dark: 'caramel' };
+            const renamed = { candy: 'turquoise', light: 'peppermint', dark: 'caramel' };
             const theme = renamed[saved] || saved;
-            if (['cherry', 'peppermint', 'caramel'].includes(theme)) document.documentElement.dataset.theme = theme;
+            if (['turquoise', 'cherry', 'peppermint', 'caramel'].includes(theme)) document.documentElement.dataset.theme = theme;
         })();
     </script>
 </head>
@@ -135,8 +135,10 @@
                     <p class="muted">Split a book into chapters and have them narrated one after another. The queue runs in CandyEcho itself, so you can close this page.</p>
 
                     <div class="book-actions">
-                        <button type="button" id="bookImport" class="mini-btn" data-icon="book">Import .epub / .txt</button>
+                        <button type="button" id="bookImport" class="mini-btn" title="An .epub, or one .txt that holds the whole book" data-icon="book">Import a book</button>
                         <input type="file" id="bookFile" accept=".txt,.epub,text/plain,application/epub+zip" hidden>
+                        <button type="button" id="chaptersImport" class="mini-btn" title="Pick all the .txt files at once: each becomes a chapter" data-icon="file">Import chapters (.txt files)</button>
+                        <input type="file" id="chaptersFile" accept=".txt,text/plain" multiple hidden>
                         <button type="button" id="bookFromText" class="mini-btn" title="Split the script on the Speak tab at its chapter headings" data-icon="cut">Make a book from my script</button>
                     </div>
 
@@ -181,6 +183,14 @@
                             <input type="text" id="bookTitle" aria-label="Book title" placeholder="Title" maxlength="300">
                             <input type="text" id="bookAuthor" aria-label="Author" placeholder="Author" maxlength="300">
                         </div>
+                        <div id="bookTracker" class="tracker">
+                            <div class="tracker-top">
+                                <strong id="trackerText"></strong>
+                                <span id="trackerTime"></span>
+                            </div>
+                            <div id="trackerBar" class="tracker-bar" role="group" aria-label="Progress by chapter"></div>
+                            <div id="trackerCounts" class="tracker-counts"></div>
+                        </div>
                         <label class="option-toggle">
                             <input type="checkbox" id="queuePolish" checked>
                             <span>Quality pass after each chapter <small>— listens to every part, makes new takes of the weak ones, and keeps whichever is better. What it cannot settle is marked with an ear for you to hear. The first run downloads the listening models.</small></span>
@@ -191,6 +201,10 @@
                             <span id="queueWith" class="adv-hint"></span>
                         </p>
                         <div id="chapterList" class="chapter-list"></div>
+                        <p class="book-actions">
+                            <button type="button" id="chaptersAdd" class="mini-btn" title="Each file becomes a chapter at the end of this book" data-icon="file">Add chapters (.txt files)</button>
+                            <input type="file" id="chaptersAddFile" accept=".txt,text/plain" multiple hidden>
+                        </p>
                         <p class="adv-hint">Ticked chapters are narrated. Copyright, contents and similar pages start unticked. Each finished chapter is also under Saved batches, where you can redo a single chunk.</p>
 
                         <div id="chapterEditor" class="chapter-editor" hidden>
@@ -201,9 +215,68 @@
                                 <button type="button" id="chapterTags" class="mini-btn" title="Let the local language model write Drama 3 directions, using your tagging notes. Your words are never changed." data-icon="sparkles">Add direction tags</button>
                                 <button type="button" id="chapterSplit" class="mini-btn" title="Everything after the cursor becomes a new chapter" data-icon="cut">Split at cursor</button>
                                 <button type="button" id="chapterMerge" class="mini-btn" title="Join this chapter onto the end of the one before it" data-icon="up">Merge into previous</button>
+                                <button type="button" id="chapterEarlier" class="mini-btn" title="Move this chapter one place earlier">Move up</button>
+                                <button type="button" id="chapterLater" class="mini-btn" title="Move this chapter one place later">Move down</button>
+                                <a id="chapterDownload" class="mini-btn" title="Download the saved script as a .txt file" data-icon="download">.txt</a>
+                                <button type="button" id="chapterDelete" class="mini-btn icon-only" title="Take this chapter out of the book" data-icon="trash"></button>
                                 <button type="button" id="chapterClose" class="mini-btn">Close</button>
                                 <span id="chapterEditorState" class="enhance-state" aria-live="polite"></span>
                             </p>
+
+                            <div class="llm">
+                                <div id="llmWork" hidden>
+                                    <label for="llmAsk">Ask the LLM to change this chapter</label>
+                                    <textarea id="llmAsk" rows="2" maxlength="4000" placeholder="e.g. Make the innkeeper sound more suspicious, and shorten the description of the harbour."></textarea>
+                                    <div class="extra-refs-matches">
+                                        <button type="button" class="extra-ref-match" data-ask="Correct spelling, grammar and punctuation. Change nothing else.">Fix typos</button>
+                                        <button type="button" class="extra-ref-match" data-ask="Rework sentences that would be hard to follow or awkward when read aloud. Keep the meaning and the style.">Easier to read aloud</button>
+                                        <button type="button" class="extra-ref-match" data-ask="Make the dialogue sound more natural, and keep each character's voice distinct. Leave the narration alone.">Natural dialogue</button>
+                                    </div>
+                                    <div class="book-actions">
+                                        <button type="button" id="llmSend" class="mini-btn queue-all" data-icon="sparkles">Ask the LLM</button>
+                                        <button type="button" id="llmUndo" class="mini-btn" data-icon="undo" hidden>Undo the last edit</button>
+                                        <span id="llmScope" class="adv-hint"></span>
+                                    </div>
+                                    <div id="llmTrack" class="engine-bar" hidden><div id="llmFill" class="engine-bar-fill"></div></div>
+                                    <p id="llmState" class="adv-hint" aria-live="polite"></p>
+                                    <div id="llmReview" hidden>
+                                        <div class="card-head">
+                                            <h2>What it would change</h2>
+                                            <button type="button" id="llmDiscard" class="mini-btn" data-icon="close">Discard</button>
+                                            <button type="button" id="llmKeep" class="mini-btn queue-all" data-icon="check">Keep the changes</button>
+                                        </div>
+                                        <p id="llmReviewSummary" class="adv-hint"></p>
+                                        <p id="llmWarning" class="delivery-warn" hidden></p>
+                                        <div id="llmDiff" class="diff"></div>
+                                    </div>
+                                </div>
+
+                                <details id="llmPanel" class="fold">
+                                    <summary data-icon="plug"><span id="llmConnected">Connect a language model</span></summary>
+                                    <p class="adv-hint">Any server with an OpenAI-compatible API works, such as LM Studio, Ollama or llama.cpp on this PC. Your request and the chapter's text are sent to the address you enter, and nowhere else.</p>
+                                    <div class="llm-fields">
+                                        <label for="llmUrl">Address</label>
+                                        <input type="text" id="llmUrl" maxlength="500" placeholder="http://localhost:1234/v1" autocomplete="off" spellcheck="false">
+                                        <label for="llmKey">API key</label>
+                                        <input type="password" id="llmKey" maxlength="1000" autocomplete="off">
+                                        <label for="llmModel">Model</label>
+                                        <input type="text" id="llmModel" maxlength="300" list="llmModels" placeholder="Press Connect to list them" autocomplete="off" spellcheck="false">
+                                        <label for="llmParts">Send at a time</label>
+                                        <select id="llmParts">
+                                            <option value="6000">6,000 characters: works with any model</option>
+                                            <option value="20000">20,000 characters: needs a 16k context</option>
+                                            <option value="60000">60,000 characters: needs a 40k context</option>
+                                        </select>
+                                    </div>
+                                    <datalist id="llmModels"></datalist>
+                                    <p class="adv-hint">Bigger parts let the model see more of the chapter at once, which helps with requests about the story as a whole. The context is set in your LLM server.</p>
+                                    <div class="book-actions">
+                                        <button type="button" id="llmConnect" class="mini-btn" data-icon="plug">Connect</button>
+                                        <button type="button" id="llmDisconnect" class="mini-btn">Disconnect</button>
+                                        <span id="llmConnectState" class="adv-hint" aria-live="polite"></span>
+                                    </div>
+                                </details>
+                            </div>
                         </div>
                     </div>
 
@@ -648,6 +721,7 @@
     <script src="/static/js/jobs.js"></script>
     <script src="/static/js/engines.js"></script>
     <script src="/static/js/books.js"></script>
+    <script src="/static/js/llm.js"></script>
     <script src="/static/js/clips.js"></script>
     <script src="/static/js/main.js"></script>
 </body>

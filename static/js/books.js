@@ -130,6 +130,38 @@
         if (file) run($('bookImport'), () => importFile(file));
     });
 
+    // Picks .txt files with a hidden input, then hands them over.
+    function pickChapters(button, input, action) {
+        $(button).addEventListener('click', () => $(input).click());
+        $(input).addEventListener('change', () => {
+            const files = [...$(input).files];
+            $(input).value = '';
+            if (files.length) run($(button), () => action(files));
+        });
+    }
+
+    function filesForm(files) {
+        const form = new FormData();
+        for (const file of files) form.append('files', file);
+        return form;
+    }
+
+    pickChapters('chaptersImport', 'chaptersFile', async (files) => {
+        const title = window.prompt(`Title of the book these ${files.length} chapter${files.length === 1 ? '' : 's'} belong to:`, 'My book');
+        if (title === null) return;
+        const form = filesForm(files);
+        form.append('title', title);
+        const made = await api('/books/import-chapters', 'POST', form);
+        await loadBooks(made.id);
+        showToast(`Made '${made.title}' from ${files.length} file${files.length === 1 ? '' : 's'}`, 'success');
+    });
+
+    pickChapters('chaptersAdd', 'chaptersAddFile', async (files) => {
+        showBook(await api(`${bookUrl()}/chapters`, 'POST', filesForm(files)));
+        chapterList.scrollTop = chapterList.scrollHeight;
+        showToast(`${files.length} chapter${files.length === 1 ? '' : 's'} added at the end`, 'success');
+    });
+
     $('bookFromText').addEventListener('click', () => run($('bookFromText'), async () => {
         if (!textArea.value.trim()) throw new Error('Your script on the Speak tab is empty');
         const title = window.prompt('Title of the book:', 'My book');
@@ -276,6 +308,90 @@
         return row;
     }
 
+    // ---- progress through the book ----------------------------------------
+
+    // The chapter the queue is working on, if it belongs to this book.
+    function atWork() {
+        const now = queue && queue.current;
+        return now && book && now.book_id === book.id ? now : null;
+    }
+
+    // How much of a chapter's audio is there, from 0 to 1.
+    function share(chapter) {
+        if (chapter.state === 'done' || chapter.state === 'changed') return 1;
+        const now = atWork();
+        if (now && now.chapter_id === chapter.id && !now.polishing && now.total) return now.done / now.total;
+        return chapter.total ? chapter.done / chapter.total : 0;
+    }
+
+    const STATE_NAMES = {
+        done: 'done', running: 'in progress', queued: 'queued', partial: 'started',
+        changed: 'edited since', failed: 'failed', new: 'not started',
+    };
+
+    function renderTracker() {
+        const chapters = book.chapters.filter((c) => c.narrate);
+        $('bookTracker').hidden = !chapters.length;
+        if (!chapters.length) return;
+        const now = atWork();
+
+        // An edited chapter has audio, but not of what it says now.
+        const finished = (c) => (c.state === 'changed' ? 0 : share(c));
+        const all = chapters.reduce((sum, c) => sum + c.chars, 0) || 1;
+        const made = chapters.reduce((sum, c) => sum + c.chars * finished(c), 0);
+        const done = chapters.filter((c) => c.state === 'done').length;
+        $('trackerText').textContent = `${done} of ${chapters.length} chapters done · ${Math.floor((made / all) * 100)}%`;
+
+        const seconds = chapters.reduce((sum, c) => sum + c.made_seconds, 0);
+        const chars = chapters.reduce((sum, c) => sum + c.made_chars, 0);
+        const audio = chapters.reduce((sum, c) => sum + c.audio_duration, 0);
+        const notes = [];
+        if (audio) notes.push(`${formatLength(audio / 60)} of audio so far`);
+        if (made < all && chars) notes.push(`about ${formatDuration((all - made) * (seconds / chars))} of narrating left`);
+        $('trackerTime').textContent = notes.join(' · ');
+        $('trackerTime').title = 'Judged by the pace of this book so far. The quality pass comes on top.';
+
+        $('trackerBar').replaceChildren(...chapters.map((chapter) => {
+            const part = document.createElement('button');
+            part.type = 'button';
+            part.className = 'tracker-part';
+            part.dataset.state = chapter.state;
+            part.style.flexGrow = chapter.chars || 1;
+            part.style.setProperty('--made', `${share(chapter) * 100}%`);
+            const percent = chapter.state === 'running' || chapter.state === 'partial'
+                ? `, ${Math.floor(share(chapter) * 100)}%` : '';
+            part.title = `${chapter.title}: ${STATE_NAMES[chapter.state]}${percent}`;
+            part.setAttribute('aria-label', part.title);
+            part.addEventListener('click', () => {
+                const row = chapterList.querySelector(`.chapter-row[data-chapter="${chapter.id}"]`);
+                if (row) row.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+            });
+            return part;
+        }));
+
+        const counts = Object.keys(STATE_NAMES)
+            .map((state) => [state, chapters.filter((c) => c.state === state).length]).filter(([, n]) => n);
+        $('trackerCounts').replaceChildren(...counts.map(([state, n]) => {
+            const item = document.createElement('span');
+            item.dataset.state = state;
+            item.textContent = `${n} ${STATE_NAMES[state]}`;
+            return item;
+        }));
+
+        // The row being worked on moves along without redrawing the list.
+        for (const chapter of chapters) {
+            const row = chapterList.querySelector(`.chapter-row[data-chapter="${chapter.id}"]`);
+            if (!row) continue;
+            const partly = chapter.state === 'running' || chapter.state === 'partial';
+            row.style.setProperty('--made', partly ? `${share(chapter) * 100}%` : '0%');
+            if (now && now.chapter_id === chapter.id && now.total) {
+                row.querySelector('.chapter-state').textContent = now.polishing
+                    ? `checking ${Math.min(now.done + 1, now.total)} of ${now.total}`
+                    : `narrating ${Math.min(now.done + 1, now.total)} of ${now.total}`;
+            }
+        }
+    }
+
     // ---- parts worth hearing ----------------------------------------------
 
     let flaggedOpen = null;     // chapter id whose list is open
@@ -381,6 +497,7 @@
         $('polishAll').hidden = unchecked.length === 0;
         $('polishAll').textContent = `Quality pass on ${unchecked.length} finished chapter${unchecked.length === 1 ? '' : 's'}`;
         renderQueueWith();
+        renderTracker();
     }
 
     // ---- editor -----------------------------------------------------------
@@ -395,6 +512,14 @@
         editorText.value = '';
         editorState.textContent = '';
         for (const row of chapterList.querySelectorAll('.open')) row.classList.remove('open');
+        document.dispatchEvent(new CustomEvent('candy:chapter'));
+    }
+
+    function updateMoveButtons() {
+        const at = book.chapters.findIndex((c) => c.id === editing.id);
+        $('chapterMerge').disabled = $('chapterEarlier').disabled = at <= 0;
+        $('chapterLater').disabled = at === book.chapters.length - 1;
+        $('chapterDelete').disabled = book.chapters.length === 1;
     }
 
     async function openEditor(chapter) {
@@ -404,10 +529,12 @@
         editorTitle.textContent = data.title;
         editorText.value = data.text;
         editorState.textContent = '';
-        $('chapterMerge').disabled = book.chapters[0].id === chapter.id;
+        $('chapterDownload').href = `${chapterUrl(chapter.id)}/text`;
+        updateMoveButtons();
         updateTagButton();
         editor.hidden = false;
         renderChapters();
+        document.dispatchEvent(new CustomEvent('candy:chapter'));
         editor.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     }
 
@@ -448,6 +575,38 @@
         closeEditor();
         showBook(next);
     }));
+
+    for (const [id, by] of [['chapterEarlier', -1], ['chapterLater', 1]]) {
+        $(id).addEventListener('click', () => run(null, async () => {
+            showBook(await api(`${chapterUrl(editing.id)}/move`, 'POST', { by }));
+            updateMoveButtons();
+        }));
+    }
+
+    $('chapterDelete').addEventListener('click', () => run(null, async () => {
+        const { title } = book.chapters.find((c) => c.id === editing.id);
+        if (!window.confirm(`Take "${title}" out of the book? Its script is deleted. Audio already made stays in Saved batches.`)) return;
+        const next = await api(chapterUrl(editing.id), 'DELETE');
+        closeEditor();
+        showBook(next);
+    }));
+
+    // For llm.js, which edits the open chapter.
+    window.CandyEditor = {
+        current: () => editing && { id: editing.id, title: editorTitle.textContent },
+        selection: () => ({ start: editorText.selectionStart, end: editorText.selectionEnd, text: editorText.value }),
+        // While locked, nothing else may change the text under a request or a review.
+        lock(on) {
+            editorText.readOnly = on;
+            for (const id of ['chapterSplit', 'chapterMerge', 'chapterTags']) $(id).disabled = on;
+            if (!on && editing) updateMoveButtons();
+        },
+        async replace(text) {
+            editorText.value = text;
+            editorState.textContent = '';
+            await saveEditor();
+        },
+    };
 
     function updateTagButton() {
         const engines = window.CandyEngines;
@@ -579,6 +738,7 @@
         queueState.textContent = text;
         setIcon(queueToggle, queue.paused ? 'play' : 'pause', queue.paused ? 'Continue' : 'Pause');
         renderReport();
+        if (book) renderTracker();
         queueTrack.hidden = !(now && now.total);
         if (now && now.total) queueFill.style.width = `${(now.done / now.total) * 100}%`;
     }

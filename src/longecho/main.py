@@ -32,6 +32,7 @@ from .routes import (
     engines,
     generate,
     jobs,
+    llm,
     notifications,
     openai_api,
     text,
@@ -285,7 +286,8 @@ class PageFiles(StaticFiles):
 app = FastAPI(title="CandyEcho", lifespan=lifespan)
 app.mount("/static", PageFiles(directory="static"), name="static")
 for module in (
-    voices, text, engines, audition, clip_finder, generate, jobs, books, notifications, openai_api
+    voices, text, engines, audition, clip_finder, generate, jobs, books, llm, notifications,
+    openai_api,
 ):
     app.include_router(module.router)
 

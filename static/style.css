@@ -31,8 +31,40 @@
 
 /* --- Themes ---------------------------------------------------------------- */
 
-/* Black cherry: dark fruit, raspberry, a little mint */
+/* Turquoise: the stone itself across the top, deep lagoon below, a touch of coral */
 :root,
+[data-theme="turquoise"] {
+    color-scheme: dark;
+    --ground: #052322;
+    --panel: #0b3231;
+    --raised: #154644;
+    --raised-hover: #1e5956;
+    --field: #072a29;
+    --line: #2a625e;
+    --ink: #eafffb;
+    --ink-soft: #b9e0da;
+    --ink-faint: #8fc0b9;
+    --accent: #40e0d0;
+    --accent-hover: #7af0e4;
+    --accent-ink: #00312d;
+    --accent-wash: #0f4a47;
+    --band: #40e0d0;
+    --band-ink: #04302d;
+    --band-soft: #0a4a46;
+    --good: #a6f0a8;
+    --warn: #ffd27a;
+    --bad: #ffb09f;
+    --bad-wash: #4d231f;
+    --crust-1: #0c8f88;
+    --crust-2: #d9fffa;
+    --crust-3: #ffffff;
+    --gem: #ff8a7a;
+    --stick: #fff0d2;
+    --stick-shade: #17877e;
+    --shadow: 0 1px 2px rgb(0 14 13 / 0.5), 0 10px 28px rgb(0 14 13 / 0.28);
+}
+
+/* Black cherry: dark fruit, raspberry, a little mint */
 [data-theme="cherry"] {
     color-scheme: dark;
     --ground: #1f0b16;
@@ -199,6 +231,7 @@ select,
 input[type="text"],
 input[type="url"],
 input[type="search"],
+input[type="password"],
 input[type="number"] {
     width: 100%;
     padding: 9px 12px;
@@ -223,7 +256,7 @@ input:hover {
 
 textarea:focus-visible,
 select:focus-visible,
-input:is([type="text"], [type="url"], [type="search"], [type="number"]):focus-visible {
+input:is([type="text"], [type="url"], [type="search"], [type="password"], [type="number"]):focus-visible {
     border-color: var(--accent);
     outline: 2px solid var(--accent);
     outline-offset: -1px;
@@ -237,7 +270,7 @@ input:is([type="text"], [type="url"], [type="search"], [type="number"]):focus-vi
 select {
     padding-right: 34px;
     appearance: none;
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath fill='none' stroke='%23b07f8d' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round' d='M2.5 4.5 6 8l3.5-3.5'/%3E%3C/svg%3E");
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath fill='none' stroke='%238f8f8f' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round' d='M2.5 4.5 6 8l3.5-3.5'/%3E%3C/svg%3E");
     background-position: right 12px center;
     background-repeat: no-repeat;
     background-size: 13px;
@@ -483,7 +516,7 @@ h1 {
     content: '';
     width: 22px;
     height: 22px;
-    border: 2px solid #fff;
+    border: 2px solid currentColor;
     border-radius: 50%;
     background: linear-gradient(135deg, var(--accent) 50%, var(--panel) 50%);
 }
@@ -493,7 +526,7 @@ h1 {
 }
 
 .theme-swatch[aria-pressed="true"]::before {
-    outline: 2px solid #fff;
+    outline: 2px solid currentColor;
     outline-offset: 2px;
 }
 
@@ -1466,6 +1499,22 @@ h1 {
     border-bottom: 1px solid var(--panel);
 }
 
+/* A chapter that is partly there fills up along its bottom edge. */
+.chapter-row {
+    position: relative;
+}
+
+.chapter-row::after {
+    content: '';
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    width: var(--made, 0%);
+    height: 3px;
+    background: var(--accent);
+    transition: width 0.4s;
+}
+
 .chapter-row:hover {
     background: var(--raised);
 }
@@ -1560,6 +1609,193 @@ h1 {
 
 .flagged-why {
     margin: 0 0 8px 34px;
+}
+
+/* --- Progress through a book: one piece per chapter, as wide as it is long --- */
+
+.tracker {
+    margin: 18px 0 16px;
+}
+
+.tracker-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 2px 16px;
+    font-variant-numeric: tabular-nums;
+}
+
+.tracker-top strong {
+    font-size: 17px;
+}
+
+.tracker-top span,
+.tracker-counts {
+    color: var(--ink-soft);
+    font-size: 14px;
+}
+
+.tracker-bar {
+    display: flex;
+    gap: 2px;
+    height: 26px;
+    margin: 9px 0 8px;
+    overflow: hidden;
+    border-radius: 8px;
+}
+
+.tracker-part {
+    --state: var(--accent);
+    flex: 1 1 0;
+    min-width: 3px;
+    min-height: 0;
+    height: 100%;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: linear-gradient(90deg, var(--state) var(--made), var(--raised) var(--made));
+}
+
+.tracker-part:hover:not(:disabled) {
+    background: linear-gradient(90deg, var(--state) var(--made), var(--raised-hover) var(--made));
+    filter: brightness(1.12);
+}
+
+.tracker-part:focus-visible {
+    outline-color: var(--ink);
+    outline-offset: -3px;
+}
+
+.tracker-part[data-state="queued"] {
+    background: repeating-linear-gradient(-45deg, var(--raised) 0 5px, var(--line) 5px 10px);
+}
+
+.tracker-part[data-state="running"] {
+    animation: pulse-soft 1.4s ease-in-out infinite alternate;
+}
+
+[data-state="changed"] {
+    --state: var(--warn);
+}
+
+[data-state="failed"] {
+    --state: var(--bad);
+}
+
+/* Nothing made yet, but the failure must not go unseen. */
+.tracker-part[data-state="failed"] {
+    box-shadow: inset 0 -5px 0 var(--bad);
+}
+
+@keyframes pulse-soft {
+    to { opacity: 0.72; }
+}
+
+.tracker-counts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 16px;
+}
+
+.tracker-counts span::before {
+    content: '';
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    margin-right: 6px;
+    border-radius: 3px;
+    background: var(--state, var(--accent));
+}
+
+.tracker-counts [data-state="queued"]::before {
+    background: repeating-linear-gradient(-45deg, var(--raised) 0 3px, var(--ink-faint) 3px 5px);
+}
+
+.tracker-counts [data-state="new"]::before {
+    background: var(--raised-hover);
+}
+
+.tracker-counts :is([data-state="running"], [data-state="partial"])::before {
+    background: linear-gradient(90deg, var(--accent) 50%, var(--raised-hover) 50%);
+}
+
+/* --- Editing with a language model ----------------------------------------- */
+
+.llm {
+    margin-top: 20px;
+    padding: 18px 18px 16px;
+    border-radius: 12px;
+    background: var(--ground);
+}
+
+.llm > .fold {
+    margin-top: 6px;
+}
+
+#llmAsk {
+    margin-top: 8px;
+}
+
+#llmWork .adv-hint {
+    margin: 0;
+}
+
+#llmReview {
+    margin-top: 18px;
+}
+
+#llmWarning {
+    margin-top: 10px;
+}
+
+.llm-fields {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: 9px 14px;
+    margin: 14px 0;
+}
+
+.diff {
+    max-height: 460px;
+    margin-top: 12px;
+    padding: 16px 18px;
+    overflow-y: auto;
+    border-radius: 10px;
+    background: var(--panel);
+    font-size: 16px;
+    line-height: 1.65;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.diff del,
+.diff ins {
+    padding: 1px 2px;
+    border-radius: 3px;
+}
+
+.diff del {
+    background: var(--bad-wash);
+    color: var(--bad);
+}
+
+.diff ins {
+    background: var(--accent-wash);
+    color: var(--good);
+    font-weight: 600;
+    text-decoration: none;
+}
+
+.diff-fold {
+    display: flex;
+    width: 100%;
+    min-height: 30px;
+    margin: 10px 0;
+    color: var(--ink-soft);
+    font-size: 13.5px;
+    font-weight: 500;
 }
 
 /* --- Saved batches --------------------------------------------------------- */

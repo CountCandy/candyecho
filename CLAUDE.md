@@ -57,7 +57,7 @@ from echo_tts import load_model_from_hf
 src/longecho/
 ├── main.py                     # App startup (lifespan), web page, router wiring
 ├── routes/                     # HTTP endpoints: voices, text, engines, audition,
-│                               #   clip_finder, generate, jobs, books, notifications, openai_api
+│                               #   clip_finder, generate, jobs, books, llm, notifications, openai_api
 ├── dependencies.py             # FastAPI dependencies (objects on app.state)
 ├── schemas.py                  # Request bodies, MAX_TEXT_CHARS
 ├── sse.py                      # Server-sent event formatting
@@ -65,10 +65,11 @@ src/longecho/
 ├── generation.py               # generate_text, continue_job, run_job: text -> audio on disk (no HTTP)
 ├── clip_analysis.py            # Cutting recordings into clips, measuring them (numpy only)
 ├── clip_finder.py              # Background search for the clips that clone best
-├── chapters.py                 # Splitting plain text into chapters (stdlib only)
+├── chapters.py                 # Splitting plain text into chapters, one file per chapter (stdlib only)
 ├── book_store.py               # Books and chapter scripts on disk (stdlib only)
 ├── chapter_queue.py            # Background worker that narrates chapters
 ├── quality_pass.py             # Going over a finished job: find weak chunks, improve them
+├── script_editor.py            # A connected LLM edits a script on request (stdlib only)
 ├── stay_awake.py               # Keeps Windows awake while there is work (stdlib only)
 ├── notifications.py            # Desktop and ntfy messages when a run is over (stdlib only)
 ├── storyteller_export.py       # EPUB + M4B for Storyteller, built in the background
@@ -109,8 +110,8 @@ static/fonts/                   # Bundled fonts and their licences
 
 - **Tabs hold the work, the side column holds the settings** every tab uses (engine,
   voice, sound). `showTab(name)` switches and fires `candy:tab`.
-- **Colours only through the variables** at the top of `style.css`, defined for all
-  three themes. Text needs a contrast of at least 4.5 on every surface in each.
+- **Colours only through the variables** at the top of `style.css`, defined for every
+  theme. Text needs a contrast of at least 4.5 on every surface in each.
 - **Icons are `data-icon` names from `icons.css`**, set with `setIcon` in scripts.
   No emoji: Windows draws several as dark smudges.
 - **Nothing on the page loads from the internet**, fonts included.
@@ -171,8 +172,12 @@ uv run pytest tests/test_model_store.py tests/test_engine_servers.py tests/test_
   may pass: the queue retries everything except `SetupError`.
 - **Long work holds `app.state.awake.because(...)`**, on the event loop only: Windows
   ties the request to the thread that made it.
-- **Nothing is sent off the PC unless the user entered an address.** `Notifier.send`
-  blocks and never raises; call it on a worker thread.
+- **Nothing is sent off the PC unless the user entered an address** (ntfy, or the LLM
+  that edits scripts). `Notifier.send` blocks and never raises; call it on a worker thread.
+- **The LLM never changes a script by itself.** `edit_script` returns a proposal and
+  its changes; the page saves only what the user keeps. A cut-off reply is an error,
+  never an edit. Its API key is never sent to the page, or to a server other than the
+  one it was entered for. (The tag enhancer is separate, and has its own model.)
 - **Whisper hears 30 seconds.** `WhisperTranscriber` cuts longer audio at pauses;
   do not feed the model directly.
 - **Storyteller syncs by listening**, matching audio to the EPUB's text; it has no

@@ -6,13 +6,14 @@ Generate coherent audio for arbitrary-length text using Echo-TTS, which has a ~3
 
 - Generate audio for arbitrary-length text
 - **Books and chapters** — import an EPUB or text file, split it into chapters, and queue them to be narrated with the tab closed
+- **Scripts edited on request** — connect LM Studio, Ollama or any OpenAI-compatible LLM, say what to change, and keep only what you like
 - **Quality pass** — goes over each finished chapter, redoes its weak parts, and tells you which few to check by ear
 - **Made to be left alone** — retries failures, keeps Windows awake, and tells you when the book is done
 - **Clip finder** — give it hours of recordings and it finds the clips that make the best cloned voice, judged by the output and by your ears
 - **Storyteller export** — a clean ebook and a chaptered audiobook, ready to sync
 - Maintains voice coherence across chunks using blockwise inference
 - Real-time streaming — audio plays as it generates
-- Web interface with three colour schemes: Black cherry, Peppermint and Salted caramel
+- Web interface with four colour schemes: Turquoise, Black cherry, Peppermint and Salted caramel
 - Organize voices into **Sweet Treats** (favorites, expanded) and **Unwrapped Candy** (a space-saving dropdown), with preview, rename, durations, and drag-and-drop upload
 - Optional volume normalization (even out voices that come out too quiet or loud)
 - Download generated audio as WAV or MP3
@@ -370,6 +371,43 @@ as a page header.
 - Editing a finished chapter marks it as changed, and the next **Narrate
   remaining chapters** includes it.
 
+#### One .txt file per chapter
+
+**Import chapters (.txt files)** makes a book from separate files: pick them all at
+once and each becomes a chapter. **Add chapters** puts more at the end of an open
+book. Files are sorted the way you would read them ("Chapter 2" before "Chapter 10",
+a prologue first), and a chapter is named by the heading in the file, or else by the
+file's name. In a chapter's editor you can move it up or down, take it out, or
+download its script as a .txt again. Your original files are copied, never changed.
+
+#### Progress
+
+The bar above the chapters has one piece per chapter, as wide as the chapter is long,
+and fills up as audio is made. It also shows what is queued, failed or edited since,
+how much audio there is, and how much narrating is left at the pace so far (without
+the quality pass, which comes on top). Click a piece to go to its chapter.
+
+#### Editing with a language model
+
+Open a chapter's script and, under **Connect a language model**, enter the address of
+any server with an OpenAI-compatible API, then press **Connect**:
+
+| Server | Usual address |
+|---|---|
+| LM Studio (Developer tab, start the server) | `http://localhost:1234/v1` |
+| Ollama | `http://localhost:11434/v1` |
+| llama.cpp `llama-server --port 8081` (its usual 8080 is Drama 3's) | `http://localhost:8081/v1` |
+
+Then ask for what you want in plain words. To change only a passage, select it first.
+The result is shown with every change marked, and nothing is saved until you press
+**Keep the changes**; one more click undoes it. Narrator directions such as
+`[softly]` are left alone unless you ask about them.
+
+Long chapters are sent in parts of 6,000 characters, which suits any model. If yours
+is loaded with a larger context, choose larger parts, so that it sees more of the
+story at once. The script goes to the address you enter and nowhere else. An API key,
+if you need one, is stored in `candyecho-settings.json` on this PC, unencrypted.
+
 #### Quality pass
 
 With **Quality pass after each chapter** ticked, a finished chapter is gone over
@@ -454,6 +492,14 @@ GET    /queue                                  what is running and waiting
 POST   /queue                                  {"book_id", "chapter_ids"?, "restart"?, "polish_only"?, "settings": {"voice", "polish"?, ...}}
 POST   /queue/pause, /queue/resume
 DELETE /queue/report                           clear the report of the last run
+POST   /books/import-chapters                  .txt files ("files", in any order), "title"?
+POST   /books/{book}/chapters                  add .txt files to a book
+GET    /books/{book}/chapters/{chapter}/text   the script as a .txt
+POST   /books/{book}/chapters/{chapter}/move   {"by": -1}
+DELETE /books/{book}/chapters/{chapter}
+GET    /llm, PUT /llm                          {"url", "model", "api_key"?, "part_chars"?}
+GET    /llm/models
+POST   /llm/edit                               {"text", "instruction", "title"?}; streams progress, then the result
 GET    /notifications, PUT /notifications      {"desktop", "phone"}
 POST   /notifications/test
 DELETE /queue/{book}/{chapter}                 take a chapter off the queue
@@ -999,6 +1045,7 @@ candyecho/
 │   ├── chapters.py                # Splits text into chapters
 │   ├── book_store.py              # Books and chapter scripts on disk
 │   ├── chapter_queue.py           # Narrates chapters in the background
+│   ├── script_editor.py           # A connected LLM edits scripts on request
 │   ├── stay_awake.py              # Keeps Windows from sleeping while there is work
 │   ├── notifications.py           # Says when a long job is over
 │   ├── quality_pass.py            # Finds and improves a chapter's weak parts
