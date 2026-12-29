@@ -5,15 +5,18 @@ request can stream them and a background worker can simply consume them.
 """
 import asyncio
 import logging
+import random
+import re
 import time
 from collections import deque
+from contextlib import aclosing
 from typing import AsyncGenerator
 
 import torchaudio
 
 from .audio_output import chunk_to_wav_bytes
-from .drama_markup import protect_markup
-from .engine_setup import RunSetup
+from .drama_markup import HIDDEN_MARKUP, protect_markup
+from .engine_setup import RunSetup, find_engine, setup_run
 from .engines import Engine
 from .job_manager import (
     STATUS_COMPLETE,
@@ -24,12 +27,30 @@ from .job_manager import (
     Job,
     JobManager,
 )
-from .schemas import CleaningOptions
+from .remote_engines import EngineError
+from .schemas import CleaningOptions, GenerationSettings
 from .text_normalizer import NormalizationLevel, TextNormalizer
 from .text_segmenter import segment_text
 from .voice_match import describe_selection, voice_match_summary
 
 logger = logging.getLogger(__name__)
+
+
+def _words(text: str) -> str:
+    return " " + " ".join(re.findall(r"\w+", HIDDEN_MARKUP.sub(" ", text).lower())) + " "
+
+
+def split_heading(text: str, title: str) -> tuple[str, str]:
+    """(heading, rest): the opening lines of a chapter that make up its title."""
+    lines = text.split("\n")
+    wanted, taken = _words(title), 0
+    for i, line in enumerate(lines):
+        words = _words(line)
+        if words.strip() and words not in wanted:
+            break
+        if words.strip():
+            taken = i + 1
+    return "\n\n".join(ln for ln in lines[:taken] if ln.strip()), "\n".join(lines[taken:])
 
 
 def prepare_chunks(
@@ -38,6 +59,7 @@ def prepare_chunks(
     level: NormalizationLevel,
     engine: Engine | None = None,
     verify: bool = False,
+    title: str = "",
 ) -> list[str]:
     """Run the text pipeline: clean, normalize, segment.
 
@@ -48,12 +70,18 @@ def prepare_chunks(
     stages and put back afterwards; otherwise they spell ``<soft>`` out as words
     and the engine reads it aloud. Such engines also get larger chunks than
     Echo's 30-second limit allows.
+
+    ``title`` is a chapter's title. Its heading skips the cleaning, which would
+    otherwise take "Night 2" for a page header and drop the number.
     """
     restore = None
     if engine is not None and engine.supports_tags:
         text, restore = protect_markup(text)
 
-    source_text = cleaning.apply(text) if cleaning else text
+    source_text = text
+    if cleaning:
+        heading, body = split_heading(text, title) if title else ("", text)
+        source_text = "\n\n".join(part for part in (heading, cleaning.apply(body)) if part)
     normalized_text = TextNormalizer(level=level).normalize(source_text)
     if engine is None:
         chunks = segment_text(normalized_text)
@@ -90,17 +118,10 @@ async def continuation_for(job_manager: JobManager, job: Job, index: int) -> tup
     return audio, job.chunks[index - 1].text
 
 
-async def run_job(job: Job, setup: RunSetup, job_manager: JobManager) -> AsyncGenerator[dict, None]:
-    """Generate a job's unfinished chunks, saving each and yielding events.
-
-    A new job and an interrupted one take the same path: everything needed is in
-    the job's own settings, plus the engine and voice that ``setup_run`` got
-    ready. When earlier chunks exist, Echo continues from the last one's audio,
-    so the join sounds as it would in an uninterrupted run.
-
-    Events are dicts with a ``type`` of start, verification, progress, chunk
-    (with the encoded audio under ``wav``) or complete.
-    """
+async def _run_claimed(
+    job: Job, setup: RunSetup, job_manager: JobManager
+) -> AsyncGenerator[dict, None]:
+    """The body of ``run_job``, once the job is ours alone to write to."""
     settings = job.settings or {}
     text_chunks = [c.text for c in job.chunks]
     start_index = job.resume_index
@@ -259,3 +280,91 @@ async def run_job(job: Job, setup: RunSetup, job_manager: JobManager) -> AsyncGe
             generator.close()
         except ValueError:
             pass
+
+
+async def run_job(job: Job, setup: RunSetup, job_manager: JobManager) -> AsyncGenerator[dict, None]:
+    """Generate a job's unfinished chunks, saving each and yielding events.
+
+    A new job and an interrupted one take the same path: everything needed is in
+    the job's own settings, plus the engine and voice that ``setup_run`` got
+    ready. When earlier chunks exist, Echo continues from the last one's audio,
+    so the join sounds as it would in an uninterrupted run.
+
+    Events are dicts with a ``type`` of start, verification, progress, chunk
+    (with the encoded audio under ``wav``) or complete. Raises ``JobBusy`` if
+    something else is already generating into this job.
+    """
+    with job_manager.claim(job.id):
+        async with aclosing(_run_claimed(job, setup, job_manager)) as events:
+            async for event in events:
+                yield event
+
+
+async def generate_text(
+    app_state, text: str, settings: GenerationSettings, label: str = "", title: str = ""
+) -> AsyncGenerator[dict, None]:
+    """Turn a text into a new saved job, from cleaning it to the last chunk.
+
+    Yields ``run_job``'s events, preceded by ``status`` ones while an engine or
+    model gets ready. Raises ``EngineError`` with a user-facing message.
+    ``label`` names the batch in the list; ``title`` is for ``prepare_chunks``.
+    """
+    if settings.voice not in app_state.voice_manager.get_voice_names():
+        raise EngineError(f"Voice {settings.voice} not found")
+    engine = find_engine(app_state, settings.engine)
+
+    # Off the event loop: a whole book takes seconds, which would otherwise
+    # freeze every other request.
+    text_chunks = await asyncio.to_thread(
+        prepare_chunks, text, settings.cleaning, settings.normalization_level, engine,
+        settings.verify, title,
+    )
+    if not text_chunks:
+        raise EngineError("There is nothing left to speak after cleaning the text.")
+
+    job_settings = {
+        # An explicit seed reproduces a run; a blank one varies each time and is
+        # reported back so it can be reused.
+        "seed": settings.seed if settings.seed is not None else random.randint(0, 2_147_483_647),
+        "verify": settings.verify,
+        "verify_voice": settings.verify and settings.verify_voice,
+        "candidates": settings.candidates if settings.verify else 1,
+        "max_rounds": settings.max_rounds if settings.verify else 1,
+        "verify_threshold": settings.verify_threshold,
+        "normalize_volume": settings.normalize_volume,
+        "clean_audio": settings.clean_audio,
+        "gen_params": settings.sampler_overrides(engine),
+        "engine": settings.engine,
+        "extra_voices": settings.extra_voices,
+    }
+    if label:
+        job_settings["label"] = label
+    prepared: dict = {}
+    async for event in setup_run(app_state, settings.voice, job_settings, prepared):
+        yield event
+    setup: RunSetup = prepared["run"]
+    job_settings.update(
+        verify=bool(setup.selector),
+        sample_rate=setup.sample_rate,
+        extra_voices=setup.extra_voices,
+    )
+
+    job_manager: JobManager = app_state.job_manager
+    job = job_manager.create(
+        text_chunks, voice=settings.voice, settings=job_settings, source_text=text
+    )
+    async with aclosing(run_job(job, setup, job_manager)) as events:
+        async for event in events:
+            yield event
+
+
+async def continue_job(app_state, job: Job) -> AsyncGenerator[dict, None]:
+    """Carry on with an interrupted job from its first unfinished chunk."""
+    if job.voice not in app_state.voice_manager.get_voice_names():
+        raise EngineError(f"Voice '{job.voice}' is no longer available")
+    prepared: dict = {}
+    async for event in setup_run(app_state, job.voice, job.settings or {}, prepared):
+        yield event
+    async with aclosing(run_job(job, prepared["run"], app_state.job_manager)) as events:
+        async for event in events:
+            yield event

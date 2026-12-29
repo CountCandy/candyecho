@@ -111,6 +111,7 @@ _PROTECT_RE = re.compile(
     re.IGNORECASE,
 )
 _PLACEHOLDER_RE = re.compile(r"[ \t]*zqx([a-z]+)zqx[ \t]*")
+HIDDEN_MARKUP = re.compile(r"zqx[a-z]+?zqx")
 # Hidden markup at the end of a piece of text, for the segmenter: it is not
 # speech, so what counts as the last character is whatever comes before it.
 HIDDEN_MARKUP_AT_END = re.compile(r"(?:\s*zqx[a-z]+?zqx)+\s*\Z")

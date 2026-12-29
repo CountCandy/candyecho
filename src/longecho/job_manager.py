@@ -19,6 +19,7 @@ import secrets
 import shutil
 import threading
 import time
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Iterable
@@ -29,7 +30,7 @@ PREVIEW_WORDS = 10
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["JobChunk", "Job", "JobManager", "EtaTracker", "estimate_remaining"]
+__all__ = ["JobChunk", "Job", "JobBusy", "JobManager", "EtaTracker", "estimate_remaining"]
 
 # Job ids are used to build paths, so they are restricted to a shape that cannot
 # escape the jobs directory.
@@ -144,6 +145,10 @@ class Job:
         return "\n\n".join(c.text for c in self.chunks), False
 
 
+class JobBusy(RuntimeError):
+    """Something is already generating into this job."""
+
+
 class JobManager:
     """Stores jobs under ``jobs/<id>/`` as a manifest plus one file per chunk."""
 
@@ -153,6 +158,25 @@ class JobManager:
         # A disconnect can finish a job while a worker thread is still
         # recording its last chunk; both write the same temp file.
         self._save_lock = threading.Lock()
+        self._active: set[str] = set()
+
+    @contextmanager
+    def claim(self, job_id: str):
+        """Hold a job while writing to it.
+
+        Each writer keeps its own copy of the manifest, so two at once would
+        overwrite each other's chunks. Raises ``JobBusy`` for the second.
+        """
+        if job_id in self._active:
+            raise JobBusy("This batch is being generated right now")
+        self._active.add(job_id)
+        try:
+            yield
+        finally:
+            self._active.discard(job_id)
+
+    def is_active(self, job_id: str) -> bool:
+        return job_id in self._active
 
     # --- paths -----------------------------------------------------------
 

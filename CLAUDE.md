@@ -57,11 +57,14 @@ from echo_tts import load_model_from_hf
 src/longecho/
 ├── main.py                     # App startup (lifespan), web page, router wiring
 ├── routes/                     # HTTP endpoints: voices, text, engines, audition,
-│                               #   generate, jobs, openai_api
+│                               #   generate, jobs, books, openai_api
 ├── dependencies.py             # FastAPI dependencies (objects on app.state)
 ├── schemas.py                  # Request bodies, MAX_TEXT_CHARS
 ├── sse.py                      # Server-sent event formatting
-├── generation.py               # prepare_chunks, run_job: text -> audio on disk (no HTTP)
+├── generation.py               # generate_text, continue_job, run_job: text -> audio on disk (no HTTP)
+├── chapters.py                 # Splitting plain text into chapters (stdlib only)
+├── book_store.py               # Books and chapter scripts on disk (stdlib only)
+├── chapter_queue.py            # Background worker that narrates chapters
 ├── engine_setup.py             # setup_run: engine, voice and checks ready for a job (no HTTP)
 ├── audio_generator.py          # Echo chunk generation with context
 ├── audio_output.py             # Loudness, noise cleanup, encoding, joining chunks
@@ -73,7 +76,7 @@ src/longecho/
 ├── voice_manager.py            # Voice preprocessing & caching
 ├── file_watcher.py             # voice_library/ auto-detection
 ├── voice_event_broadcaster.py  # SSE voice events
-├── text_extractor.py           # .txt / .epub import (stdlib only)
+├── text_extractor.py           # .txt / .epub import, EPUB chapters (stdlib only)
 ├── text_cleaner.py             # Textbook cleaning (page furniture, reflow)
 ├── text_normalizer.py          # Currency, abbreviations, etc.
 ├── text_segmenter.py           # Text chunking logic
@@ -105,9 +108,9 @@ different torch/transformers than Echo. Rules that follow from that:
   every request model, and `AudioGenerator` is not modified. Remote engines go
   through `RemoteAudioGenerator`, which mirrors its interface but takes a
   `VoiceReference` (clip + transcript) instead of speaker latents.
-- **`setup_run` then `run_job` is the only way to run a job**, for new batches,
-  resumes and anything that runs without a browser. Both read the job's settings
-  and yield dict events; only `routes/` turns those into SSE.
+- **`generate_text` and `continue_job` are the ways to run a job**, for the page
+  and for the chapter queue alike. They yield dict events; only `routes/` turns
+  those into SSE.
 - **Sample rate is per engine.** Pass it through; do not hard-code 44100 in
   new code.
 - **Engine markup must be hidden from the text pipeline.** The cleaner and
@@ -132,6 +135,17 @@ different torch/transformers than Echo. Rules that follow from that:
 ```bash
 uv run pytest tests/test_model_store.py tests/test_engine_servers.py tests/test_remote_engines.py tests/test_engines_api.py tests/test_tag_enhancer.py tests/test_llama_runtime.py
 ```
+
+## Books and the Queue
+
+- **A chapter's audio is a saved job**, linked by `Chapter.job_id`. Do not store
+  audio or progress in the book; `chapter_state` derives it from the job.
+- **Only one writer per job.** `run_job` and the chunk redo hold
+  `JobManager.claim`; anything else that writes chunks must too.
+- **`ChapterQueue` lives on the event loop** and has no locks. Call it from async
+  code, never from a worker thread.
+- **Echo stops the running generation when a new one starts.** The queue relies on
+  that: it waits for Echo to be idle, then continues the interrupted chapter.
 
 ## Text Pipeline
 

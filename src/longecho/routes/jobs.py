@@ -13,7 +13,7 @@ from ..dependencies import get_job_manager, get_voice_manager
 from ..engine_setup import find_engine, setup_run
 from ..engines import ECHO_KEY
 from ..generation import continuation_for
-from ..job_manager import JobManager
+from ..job_manager import JobBusy, JobManager
 from ..remote_engines import EngineError
 from ..schemas import RedoRequest
 from ..subtitles import build_cues, to_srt, to_vtt
@@ -36,7 +36,9 @@ def load_job_or_404(job_manager: JobManager, job_id: str):
 @router.get("/jobs")
 async def list_jobs(job_manager: JobManager = Depends(get_job_manager)):
     """List saved generations, newest first."""
-    return {"jobs": [j.summary() for j in job_manager.list_jobs()]}
+    # All of them: a book's chapters alone can outnumber any short limit.
+    jobs = await asyncio.to_thread(job_manager.list_jobs, None)
+    return {"jobs": [{**j.summary(), "active": job_manager.is_active(j.id)} for j in jobs]}
 
 
 @router.get("/jobs/{job_id}")
@@ -54,6 +56,8 @@ async def job_text(job_id: str, job_manager: JobManager = Depends(get_job_manage
 @router.delete("/jobs/{job_id}")
 async def delete_job(job_id: str, job_manager: JobManager = Depends(get_job_manager)):
     load_job_or_404(job_manager, job_id)
+    if job_manager.is_active(job_id):
+        raise HTTPException(status_code=409, detail="This batch is being generated right now; stop it first")
     await asyncio.to_thread(job_manager.delete, job_id)
     return {"status": "deleted", "job": job_id}
 
@@ -150,13 +154,24 @@ async def redo_job_chunk(
     did. The chunk after it was generated to follow the *old* take, so that one
     join can be slightly less smooth than the rest.
     """
+    try:
+        with job_manager.claim(job_id):
+            return await _redo_chunk(request.app.state, job_id, index, body, job_manager, voice_manager)
+    except JobBusy as e:
+        raise HTTPException(status_code=409, detail=str(e))
+
+
+async def _redo_chunk(
+    app_state, job_id: str, index: int, body: RedoRequest | None,
+    job_manager: JobManager, voice_manager: VoiceManager,
+) -> dict:
     job = load_job_or_404(job_manager, job_id)
     if not 0 <= index < job.total:
         raise HTTPException(status_code=404, detail="No such chunk")
     if not job.chunks[index].done:
         raise HTTPException(status_code=409, detail="That chunk has not been generated yet; resume the batch instead")
     try:
-        find_engine(request.app.state, (job.settings or {}).get("engine", ECHO_KEY))
+        find_engine(app_state, (job.settings or {}).get("engine", ECHO_KEY))
     except EngineError as e:
         raise HTTPException(status_code=409, detail=str(e))
     if job.voice not in voice_manager.get_voice_names():
@@ -169,7 +184,7 @@ async def redo_job_chunk(
     try:
         prepared: dict = {}
         async for _event in setup_run(
-            request.app.state, job.voice, {**settings, "verify": False}, prepared
+            app_state, job.voice, {**settings, "verify": False}, prepared
         ):
             pass
         setup = prepared["run"]

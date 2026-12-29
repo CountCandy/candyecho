@@ -9,7 +9,8 @@ const JOBS_SHOWN = 5;
 function jobLabel(job) {
     const when = new Date((job.created_at || 0) * 1000);
     const stamp = isFinite(when.getTime()) ? when.toLocaleString() : 'unknown time';
-    return `${stamp} · ${job.voice || 'no voice'}`;
+    const label = job.settings && job.settings.label;
+    return `${label ? `${label} · ` : ''}${stamp} · ${job.voice || 'no voice'}`;
 }
 
 function makeJobRow(job) {
@@ -40,7 +41,9 @@ function makeJobRow(job) {
     const actions = document.createElement('div');
     actions.className = 'job-actions';
 
-    if (!job.complete && job.done < job.total) {
+    if (job.active) {
+        state.textContent = `${job.done}/${job.total} chunks · generating now`;
+    } else if (!job.complete && job.done < job.total) {
         const resume = document.createElement('button');
         resume.type = 'button';
         resume.className = 'mini-btn';

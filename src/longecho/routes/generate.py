@@ -1,8 +1,6 @@
 """Streaming generation: start, resume, stop."""
-import asyncio
 import base64
 import logging
-import random
 from contextlib import aclosing
 from typing import AsyncGenerator
 
@@ -10,9 +8,9 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 
 from ..audio_generator import AudioGenerator
 from ..dependencies import get_audio_generator, get_job_manager, get_voice_manager
-from ..engine_setup import find_engine, setup_run
+from ..engine_setup import find_engine
 from ..engines import ECHO_KEY
-from ..generation import prepare_chunks, run_job
+from ..generation import continue_job, generate_text
 from ..job_manager import JobManager
 from ..remote_engines import EngineError
 from ..schemas import GenerateRequest
@@ -27,7 +25,7 @@ router = APIRouter()
 
 async def _frames(events: AsyncGenerator[dict, None]) -> AsyncGenerator[str, None]:
     """Encode generation events for the browser, reporting failures as events."""
-    # aclosing here and below: a disconnect then marks the job stopped straight
+    # aclosing: a disconnect then marks the job stopped straight
     # away, rather than whenever the inner generator is garbage collected.
     async with aclosing(events):
         try:
@@ -37,7 +35,8 @@ async def _frames(events: AsyncGenerator[dict, None]) -> AsyncGenerator[str, Non
                     event = {"type": "chunk", "data": data, "index": event["index"]}
                 yield encode_event(event)
         except Exception as e:
-            logger.error(f"Generation error: {e}", exc_info=True)
+            # An EngineError explains itself; anything else needs its traceback.
+            logger.error(f"Generation error: {e}", exc_info=not isinstance(e, EngineError))
             yield encode_event({"type": "error", "message": str(e)})
 
 
@@ -54,12 +53,7 @@ async def verification_models(request: Request):
 
 
 @router.post("/generate")
-async def generate(
-    body: GenerateRequest,
-    request: Request,
-    voice_manager: VoiceManager = Depends(get_voice_manager),
-    job_manager: JobManager = Depends(get_job_manager),
-):
+async def generate(body: GenerateRequest, request: Request):
     """
     Generate audio for long-form text with SSE streaming.
 
@@ -72,56 +66,7 @@ async def generate(
     - complete: Generation finished
     - error: Error occurred
     """
-    app_state = request.app.state
-
-    async def events() -> AsyncGenerator[dict, None]:
-        if body.voice not in voice_manager.get_voice_names():
-            yield {"type": "error", "message": f"Voice {body.voice} not found"}
-            return
-        engine = find_engine(app_state, body.engine)
-
-        # Off the event loop: a whole book takes seconds, which would
-        # otherwise freeze every other request.
-        text_chunks = await asyncio.to_thread(
-            prepare_chunks, body.text, body.cleaning, body.normalization_level, engine, body.verify
-        )
-        if not text_chunks:
-            yield {"type": "error", "message": "There is nothing left to speak after cleaning the text."}
-            return
-
-        settings = {
-            # An explicit seed reproduces a run; a blank one varies each time
-            # and is reported back so it can be reused.
-            "seed": body.seed if body.seed is not None else random.randint(0, 2_147_483_647),
-            "verify": body.verify,
-            "verify_voice": body.verify and body.verify_voice,
-            "candidates": body.candidates if body.verify else 1,
-            "max_rounds": body.max_rounds if body.verify else 1,
-            "verify_threshold": body.verify_threshold,
-            "normalize_volume": body.normalize_volume,
-            "clean_audio": body.clean_audio,
-            "gen_params": body.sampler_overrides(engine),
-            "engine": body.engine,
-            "extra_voices": body.extra_voices,
-        }
-        prepared: dict = {}
-        async for event in setup_run(app_state, body.voice, settings, prepared):
-            yield event
-        setup = prepared["run"]
-        settings.update(
-            verify=bool(setup.selector),
-            sample_rate=setup.sample_rate,
-            extra_voices=setup.extra_voices,
-        )
-
-        job = job_manager.create(
-            text_chunks, voice=body.voice, settings=settings, source_text=body.text
-        )
-        async with aclosing(run_job(job, setup, job_manager)) as run:
-            async for event in run:
-                yield event
-
-    return event_stream(_frames(events()))
+    return event_stream(_frames(generate_text(request.app.state, body.text, body)))
 
 
 @router.post("/jobs/{job_id}/resume")
@@ -143,15 +88,9 @@ async def resume_job(
     except EngineError as e:
         raise HTTPException(status_code=409, detail=str(e))
 
-    async def events() -> AsyncGenerator[dict, None]:
-        prepared: dict = {}
-        async for event in setup_run(request.app.state, job.voice, job.settings, prepared):
-            yield event
-        async with aclosing(run_job(job, prepared["run"], job_manager)) as run:
-            async for event in run:
-                yield event
-
-    return event_stream(_frames(events()))
+    if job_manager.is_active(job.id):
+        raise HTTPException(status_code=409, detail="This batch is being generated right now")
+    return event_stream(_frames(continue_job(request.app.state, job)))
 
 
 @router.post("/stop")

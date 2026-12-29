@@ -5,6 +5,7 @@ Generate coherent audio for arbitrary-length text using Echo-TTS, which has a ~3
 ## Features
 
 - Generate audio for arbitrary-length text
+- **Books and chapters** — import an EPUB or text file, split it into chapters, and queue them to be narrated with the tab closed
 - Maintains voice coherence across chunks using blockwise inference
 - Real-time streaming — audio plays as it generates
 - Web interface with dark, light, and 🍬 candy themes
@@ -336,6 +337,57 @@ off.
 The models load once and stay in memory, so their loading messages (including
 a `masked_spec_embed | MISSING` report from wav2vec2, which is expected and
 harmless) appear only on the first run after starting CandyEcho.
+
+### Books, Chapters and the Queue
+
+The **📚 Books & chapters** panel turns a book into chapters and narrates them one
+after another. The queue runs inside CandyEcho, so the browser tab can be closed.
+
+**Getting a book in.** Import an `.epub`, which is split by its own table of
+contents, or a `.txt`, which is split at headings such as `Chapter 4`,
+`CHAPTER FOUR: The Storm`, `Part Two`, `Prologue` or Markdown `#` titles. You can
+also make a book from the text box. Contents lists and running headers are not
+mistaken for chapters. Where the split is wrong, rename, merge, or split at the
+cursor. Copyright pages, contents and the like start unticked, so they are not
+narrated.
+
+**Narrating.** Chapters use the voice, engine and settings chosen on the page when
+you queue them. With Drama 3, a chapter's script can carry direction tags, typed
+or written by **✨ Add direction tags**. A chapter's heading is never cleaned away
+as a page header.
+
+- **Pause** stops after the current chunk; **Continue** carries on from there.
+- After a restart the queue comes back paused, so opening CandyEcho does not start
+  the GPU by itself.
+- Another Echo generation, for example a chat reply, goes first. The chapter
+  continues from its last finished chunk afterwards. Drama 3 requests take turns.
+- A chapter that fails is skipped and marked. Two failures in a row pause the
+  queue, so a stopped engine does not fail the whole book.
+- Editing a finished chapter marks it as changed, and the next **Narrate
+  remaining chapters** includes it.
+
+Every chapter's audio is a saved batch (below), so redoing one chunk, subtitles
+and downloads work the same way. Deleting a book keeps its audio.
+
+```
+GET    /books                                  list books
+POST   /books                                  make one from {"title", "author", "text"}
+POST   /books/import                           make one from an .epub or .txt (form field "file")
+GET    /books/{id}                             chapters and their progress
+PATCH  /books/{id}                             change title or author
+DELETE /books/{id}
+GET    /books/{id}/chapters/{chapter}          one chapter's script
+PATCH  /books/{id}/chapters/{chapter}          change title, text or "narrate"
+POST   /books/{id}/chapters/{chapter}/split    {"before", "after", "title"}
+POST   /books/{id}/chapters/{chapter}/merge    join onto the chapter before
+GET    /queue                                  what is running and waiting
+POST   /queue                                  {"book_id", "chapter_ids"?, "restart"?, "settings": {"voice", ...}}
+POST   /queue/pause, /queue/resume
+DELETE /queue/{book}/{chapter}                 take a chapter off the queue
+```
+
+`settings` takes the same fields as `/generate`. Set `CANDYECHO_BOOKS_DIR` to store
+books somewhere other than `books/`.
 
 ### Saved Batches, Resume and Subtitles
 
@@ -827,11 +879,15 @@ candyecho/
 │   │   ├── text.py                #   file import, cleaning preview
 │   │   ├── generate.py            #   start, resume, stop (streaming)
 │   │   ├── jobs.py                #   saved batches, downloads, subtitles, chunk redo
+│   │   ├── books.py               #   books, chapters and the queue
 │   │   ├── engines.py             #   Drama 3: status, downloads, servers, tag enhancer
 │   │   ├── audition.py            #   which reference clips clone best
 │   │   └── openai_api.py          #   OpenAI-compatible API
 │   ├── schemas.py                 # Request bodies
 │   ├── generation.py              # Runs a job from text to audio on disk
+│   ├── chapters.py                # Splits text into chapters
+│   ├── book_store.py              # Books and chapter scripts on disk
+│   ├── chapter_queue.py           # Narrates chapters in the background
 │   ├── engine_setup.py            # Gets an engine and voice ready for a job
 │   ├── engines.py                 # The optional engines (Drama 3)
 │   ├── engine_servers.py          # Starts, stops and checks their servers
@@ -864,7 +920,7 @@ candyecho/
 │   └── lamejs.min.js              # Vendored MP3 encoder
 ├── scripts/                       # Drama 3 setup, quality measurements
 ├── voice_library/                 # Voice .wav files (user-provided)
-├── jobs/                          # Saved batches (created when needed)
+├── jobs/, books/                  # Saved batches and books (created when needed)
 ├── tests/                         # Test suite
 └── pyproject.toml
 ```

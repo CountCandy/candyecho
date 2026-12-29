@@ -54,8 +54,9 @@ class CleanTextRequest(BaseModel):
     substitutions: dict[str, str] = Field(default_factory=dict)
 
 
-class GenerateRequest(BaseModel):
-    text: str = Field(..., min_length=1, max_length=MAX_TEXT_CHARS)
+class GenerationSettings(BaseModel):
+    """How to speak a text: everything about a generation except the text."""
+
     voice: str = Field(..., min_length=1)
     normalization_level: NormalizationLevel = Field("moderate")
     normalize_volume: bool = Field(False)
@@ -118,6 +119,10 @@ class GenerateRequest(BaseModel):
         return {name: value for name, value in params.items() if value is not None}
 
 
+class GenerateRequest(GenerationSettings):
+    text: str = Field(..., min_length=1, max_length=MAX_TEXT_CHARS)
+
+
 class RenameVoiceRequest(BaseModel):
     new_name: str = Field(..., min_length=1)
 
@@ -178,3 +183,36 @@ class AuditionRequest(BaseModel):
     text: str | None = Field(None, max_length=400)
     takes: int = Field(2, ge=1, le=4)
     seed: int | None = Field(None, ge=0, le=2_147_483_647)
+
+
+class NewBookRequest(BaseModel):
+    title: str = Field("", max_length=300)
+    author: str = Field("", max_length=300)
+    text: str = Field(..., min_length=1, max_length=MAX_TEXT_CHARS)
+
+
+class UpdateBookRequest(BaseModel):
+    title: str | None = Field(None, min_length=1, max_length=300)
+    author: str | None = Field(None, max_length=300)
+
+
+class UpdateChapterRequest(BaseModel):
+    title: str | None = Field(None, min_length=1, max_length=300)
+    text: str | None = Field(None, max_length=MAX_TEXT_CHARS)
+    narrate: bool | None = None
+
+
+class SplitChapterRequest(BaseModel):
+    # Both halves rather than a position: the editor may hold unsaved changes,
+    # and a browser does not count characters the way Python does.
+    before: str = Field(..., min_length=1, max_length=MAX_TEXT_CHARS)
+    after: str = Field(..., min_length=1, max_length=MAX_TEXT_CHARS)
+    title: str = Field(..., min_length=1, max_length=300)
+
+
+class QueueRequest(BaseModel):
+    book_id: str
+    # Leave out for every chapter that still needs narrating.
+    chapter_ids: list[str] | None = None
+    settings: GenerationSettings
+    restart: bool = False

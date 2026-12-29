@@ -24,3 +24,8 @@ def no_speaker_model_download():
     with patch.object(voice_match, "get_speaker_similarity", side_effect=RuntimeError("off in tests")):
         yield
     main.app.state.voice_scoring_failed = False
+
+
+@pytest.fixture(autouse=True)
+def keep_books_out_of_the_checkout(tmp_path, monkeypatch):
+    monkeypatch.setenv("CANDYECHO_BOOKS_DIR", str(tmp_path / "books"))

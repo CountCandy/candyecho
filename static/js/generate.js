@@ -23,27 +23,31 @@ form.addEventListener('submit', async (e) => {
 
     // engines.js owns the engine picker; without it everything goes to Echo.
     const engines = window.CandyEngines;
-    if (engines) {
-        const blocked = engines.blockedReason();
-        if (blocked) {
-            showError(blocked);
-            return;
-        }
-        await engines.beforeGenerate();
+    const blocked = engines && engines.blockedReason();
+    if (blocked) {
+        showError(blocked);
+        return;
     }
+    if (engines) await engines.beforeGenerate();
 
-    await runGenerationStream('/generate', {
-        text,
-        voice,
+    await runGenerationStream('/generate', { text, ...readGenerationSettings() });
+    if (engines) engines.afterGenerate();
+    loadJobs();
+});
+
+// How to speak a text, from everything set on the page. Shared with the chapter
+// queue, so a chapter sounds the way the same text would from the box above.
+function readGenerationSettings() {
+    const engines = window.CandyEngines;
+    return {
+        voice: selectedVoice,
         normalize_volume: !!(normalizeVolume && normalizeVolume.checked),
         clean_audio: !!(cleanAudio && cleanAudio.checked),
         cleaning: readCleaningOptions(),
         ...readAdvancedParams(),
         ...(engines ? engines.payload() : {}),
-    });
-    if (engines) engines.afterGenerate();
-    loadJobs();
-});
+    };
+}
 
 // Runs a generation stream and plays it back. `payload` is the POST body for a
 // fresh generation, or null to resume an existing job (which carries its own

@@ -16,12 +16,14 @@ from longecho._vendor.echo_tts import (
     load_pca_state_from_hf,
 )
 from .audio_generator import AudioGenerator
+from .book_store import BookStore
+from .chapter_queue import ChapterQueue
 from .dependencies import get_voice_manager
 from .engines import build_engines
 from .file_watcher import FileWatcher
 from .job_manager import STATUS_COMPLETE, STATUS_RUNNING, STATUS_STOPPED, JobManager
 from .model_store import ModelStore
-from .routes import audition, engines, generate, jobs, openai_api, text, voices
+from .routes import audition, books, engines, generate, jobs, openai_api, text, voices
 from .settings import Settings
 from .voice_event_broadcaster import VoiceEventBroadcaster
 from .voice_manager import VoiceManager
@@ -43,7 +45,7 @@ class _QuietStatusPolls(logging.Filter):
 
     def filter(self, record: logging.LogRecord) -> bool:
         message = record.getMessage()
-        return '"GET /engines ' not in message
+        return '"GET /engines ' not in message and '"GET /queue ' not in message
 
 
 logging.getLogger("uvicorn.access").addFilter(_QuietStatusPolls())
@@ -117,6 +119,11 @@ async def lifespan(app: FastAPI):
     if unfinished:
         logger.info(f"{len(unfinished)} unfinished job(s) available to resume")
 
+    books_dir = Path(os.environ.get("CANDYECHO_BOOKS_DIR", "books"))
+    app.state.books = BookStore(books_dir, app.state.job_manager)
+    app.state.chapter_queue = ChapterQueue(app.state, app.state.books, books_dir / "queue.json")
+    app.state.chapter_queue.start()
+
     # Create callback for new voice files
     async def on_new_voice_file(wav_path: Path):
         if not wav_path.exists():
@@ -181,10 +188,16 @@ async def lifespan(app: FastAPI):
 
     # Set up Ctrl+C handler to stop generation gracefully
     original_sigint_handler = signal.getsignal(signal.SIGINT)
+    loop = asyncio.get_running_loop()
 
     def handle_sigint(signum, frame):
         remote = [e.generator for e in app.state.engines.values()]
-        if app.state.audio_generator.is_generating or any(g.is_generating for g in remote):
+        queue = app.state.chapter_queue
+        if queue.busy:
+            # Otherwise it would simply pick the chapter up again.
+            logger.info("Ctrl+C received - pausing the chapter queue")
+            loop.call_soon_threadsafe(queue.pause)
+        elif app.state.audio_generator.is_generating or any(g.is_generating for g in remote):
             logger.info("Ctrl+C received - requesting generation stop")
             app.state.audio_generator.request_stop()
             for generator in remote:
@@ -209,6 +222,9 @@ async def lifespan(app: FastAPI):
     # Shutdown (cleanup if needed)
     logger.info("Shutting down...")
 
+    # First, while its engine is still there to stop cleanly.
+    await app.state.chapter_queue.close()
+
     # Stop file watcher
     if hasattr(app.state, 'file_watcher'):
         app.state.file_watcher.stop()
@@ -231,7 +247,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="CandyEcho", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory="static"), name="static")
-for module in (voices, text, engines, audition, generate, jobs, openai_api):
+for module in (voices, text, engines, audition, generate, jobs, books, openai_api):
     app.include_router(module.router)
 
 

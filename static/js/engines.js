@@ -96,7 +96,7 @@
     async function api(url, options) {
         const resp = await fetch(url, options);
         const data = await resp.json().catch(() => ({}));
-        if (!resp.ok) throw new Error(data.detail || `Server error: ${resp.status}`);
+        if (!resp.ok) throw new Error(apiError(data, `Server error: ${resp.status}`));
         return data;
     }
 
@@ -772,6 +772,25 @@
 
     // ---- tag enhancer -----------------------------------------------------
 
+    // Tagged text (null if nothing changed) and a sentence on what was done.
+    async function requestTags(text) {
+        const data = await api('/enhance-text', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ text, guidance: guidanceText() }),
+        });
+        const parts = [];
+        if (data.enhanced > 0) parts.push(`Added ${data.tags_added} tag${data.tags_added === 1 ? '' : 's'}.`);
+        if (data.unchanged > 0) {
+            parts.push(`${data.unchanged} passage${data.unchanged === 1 ? ' was' : 's were'} left as written.`);
+        }
+        return {
+            text: data.enhanced > 0 ? data.text : null,
+            summary: parts.join(' ') || 'Nothing to tag.',
+            notes: (data.notes || []).join('\n'),
+        };
+    }
+
     enhanceBtn.addEventListener('click', async () => {
         const text = textArea.value;
         if (!text.trim()) {
@@ -781,23 +800,14 @@
         enhanceBtn.disabled = true;
         enhanceState.textContent = 'Writing directions… (the first run loads the language model)';
         try {
-            const data = await api('/enhance-text', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ text, guidance: guidanceText() }),
-            });
-            if (data.enhanced > 0) {
+            const result = await requestTags(text);
+            if (result.text !== null) {
                 textBeforeEnhance = text;
-                textArea.value = data.text;
+                textArea.value = result.text;
                 enhanceUndo.hidden = false;
             }
-            const parts = [];
-            if (data.enhanced > 0) parts.push(`Added ${data.tags_added} tag${data.tags_added === 1 ? '' : 's'}.`);
-            if (data.unchanged > 0) {
-                parts.push(`${data.unchanged} passage${data.unchanged === 1 ? ' was' : 's were'} left as written.`);
-            }
-            enhanceState.textContent = parts.join(' ') || 'Nothing to tag.';
-            enhanceState.title = (data.notes || []).join('\n');
+            enhanceState.textContent = result.summary;
+            enhanceState.title = result.notes;
         } catch (e) {
             enhanceState.textContent = e.message;
         }
@@ -873,7 +883,7 @@
     bindOutput(advTopP, 'advTopPVal', 2);
     bindOutput(advTopK, 'advTopKVal', 0);
 
-    // ---- hooks for generate.js -------------------------------------------------
+    // ---- hooks for generate.js and books.js -------------------------------
 
     window.CandyEngines = {
         // A reason generation cannot start, or null when it can.
@@ -916,6 +926,16 @@
                 if (extras.length) p.extra_voices = extras;
             }
             return p;
+        },
+        supportsTags() {
+            const e = current();
+            return !!(isRemote() && e && e.supports_tags);
+        },
+        // For chapter scripts: same model and tagging notes as the text box.
+        async enhance(text) {
+            const result = await requestTags(text);
+            refresh();
+            return result;
         },
         refresh,
     };

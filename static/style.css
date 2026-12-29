@@ -2097,3 +2097,152 @@ button:disabled {
     font-variant-numeric: tabular-nums;
     color: var(--text-primary);
 }
+
+/* --- Books, chapters and the queue --- */
+.book-actions,
+.book-row {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    flex-wrap: wrap;
+    margin: 10px 0;
+}
+
+.book-actions .adv-hint {
+    margin: 0;
+}
+
+.book-row > select,
+.book-row > input {
+    flex: 1 1 200px;
+    min-width: 0;
+    width: auto;
+    margin: 0;
+}
+
+.book-row > input,
+.chapter-title {
+    padding: 8px 10px;
+    font: inherit;
+    font-size: 14px;
+    color: var(--text-primary);
+    background: var(--input-bg);
+    border: 1px solid var(--input-border);
+    border-radius: 8px;
+}
+
+.queue-bar {
+    margin: 12px 0;
+    padding: 10px 12px;
+    background: var(--input-bg);
+    border: 1px solid var(--focus-color);
+    border-radius: 10px;
+}
+
+.queue-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+}
+
+.queue-state {
+    font-size: 13px;
+    color: var(--text-primary);
+    font-variant-numeric: tabular-nums;
+}
+
+.queue-top .mini-btn {
+    flex: none;
+}
+
+.chapter-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    max-height: 460px;
+    overflow-y: auto;
+    margin: 10px 0;
+}
+
+.chapter-row {
+    display: grid;
+    grid-template-columns: auto 24px minmax(120px, 1fr) minmax(0, 170px) minmax(156px, auto);
+    gap: 8px;
+    align-items: center;
+    padding: 4px 8px;
+    border-radius: 8px;
+    border: 1px solid transparent;
+}
+
+.chapter-row.open,
+.chapter-row[data-state="running"] {
+    border-color: var(--focus-color);
+}
+
+.chapter-row.skipped .chapter-title,
+.chapter-row.skipped .chapter-state {
+    opacity: 0.5;
+}
+
+.chapter-row input[type="checkbox"] {
+    width: auto;
+    margin: 0;
+}
+
+.chapter-title {
+    width: 100%;
+    min-width: 0;
+    padding: 5px 8px;
+    background: transparent;
+    border-color: transparent;
+    text-overflow: ellipsis;
+}
+
+.chapter-list > * {
+    flex: none;
+}
+
+.chapter-title:hover,
+.chapter-title:focus {
+    background: var(--input-bg);
+    border-color: var(--input-border);
+}
+
+.chapter-state {
+    font-size: 12px;
+    color: var(--text-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.chapter-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 4px;
+}
+
+.chapter-actions a {
+    text-decoration: none;
+}
+
+.chapter-editor {
+    margin-top: 14px;
+}
+
+.chapter-editor textarea {
+    width: 100%;
+    min-height: 260px;
+}
+
+@media (max-width: 640px) {
+    .chapter-row {
+        grid-template-columns: auto 24px 1fr auto;
+    }
+
+    .chapter-state {
+        grid-column: 3 / -1;
+        grid-row: 2;
+    }
+}

@@ -429,6 +429,57 @@
             </div>
         </details>
 
+        <details id="booksPanel" class="api-instructions">
+            <summary>📚 Books &amp; chapters <span id="queueBadge" class="jobs-count"></span></summary>
+            <div class="api-body">
+                <p class="muted">Split a book into chapters and have them narrated one after another. The queue runs in CandyEcho itself, so you can close this tab.</p>
+
+                <div class="book-actions">
+                    <button type="button" id="bookImport" class="mini-btn">📖 Import .epub / .txt</button>
+                    <input type="file" id="bookFile" accept=".txt,.epub,text/plain,application/epub+zip" hidden>
+                    <button type="button" id="bookFromText" class="mini-btn" title="Split the text box above at its chapter headings">✂ Make a book from the text box</button>
+                </div>
+
+                <div id="queueBar" class="queue-bar" hidden>
+                    <div class="queue-top">
+                        <span id="queueState" class="queue-state" aria-live="polite"></span>
+                        <button type="button" id="queueToggle" class="mini-btn"></button>
+                    </div>
+                    <div id="queueTrack" class="engine-bar" hidden><div id="queueFill" class="engine-bar-fill"></div></div>
+                </div>
+
+                <div id="bookBox" hidden>
+                    <div class="book-row">
+                        <select id="bookSelect" aria-label="Book"></select>
+                        <button type="button" id="bookDelete" class="mini-btn" title="Delete this book">🗑</button>
+                    </div>
+                    <div class="book-row">
+                        <input type="text" id="bookTitle" aria-label="Book title" placeholder="Title" maxlength="300">
+                        <input type="text" id="bookAuthor" aria-label="Author" placeholder="Author" maxlength="300">
+                    </div>
+                    <div id="chapterList" class="chapter-list"></div>
+                    <p class="adv-hint">Ticked chapters are narrated. Copyright, contents and similar pages start unticked. Each finished chapter is also a saved batch below, where you can redo a single chunk.</p>
+                    <p class="book-actions">
+                        <button type="button" id="queueAll" class="mini-btn queue-all">▶ Narrate remaining chapters</button>
+                        <span id="queueWith" class="adv-hint"></span>
+                    </p>
+
+                    <div id="chapterEditor" class="chapter-editor" hidden>
+                        <label for="chapterText" id="chapterEditorTitle"></label>
+                        <textarea id="chapterText" rows="14"></textarea>
+                        <p class="book-actions">
+                            <button type="button" id="chapterSave" class="mini-btn">💾 Save</button>
+                            <button type="button" id="chapterTags" class="mini-btn" title="Let the local language model write Drama 3 directions, using your tagging notes. Your words are never changed.">✨ Add direction tags</button>
+                            <button type="button" id="chapterSplit" class="mini-btn" title="Everything after the cursor becomes a new chapter">✂ Split at cursor</button>
+                            <button type="button" id="chapterMerge" class="mini-btn" title="Join this chapter onto the end of the one before it">⬆ Merge into previous</button>
+                            <button type="button" id="chapterClose" class="mini-btn">Close</button>
+                            <span id="chapterEditorState" class="enhance-state" aria-live="polite"></span>
+                        </p>
+                    </div>
+                </div>
+            </div>
+        </details>
+
         <details id="jobsPanel" class="api-instructions">
             <summary>🗄️ Saved batches <span id="jobsCount" class="jobs-count"></span></summary>
             <div class="api-body">
@@ -474,6 +525,7 @@
     <script src="/static/js/generate.js"></script>
     <script src="/static/js/jobs.js"></script>
     <script src="/static/js/engines.js"></script>
+    <script src="/static/js/books.js"></script>
     <script src="/static/js/main.js"></script>
 </body>
 </html>

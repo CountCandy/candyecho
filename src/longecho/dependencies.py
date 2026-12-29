@@ -2,6 +2,8 @@
 from fastapi import Request
 
 from .audio_generator import AudioGenerator
+from .book_store import BookStore
+from .chapter_queue import ChapterQueue
 from .job_manager import JobManager
 from .voice_event_broadcaster import VoiceEventBroadcaster
 from .voice_manager import VoiceManager
@@ -21,3 +23,11 @@ def get_voice_broadcaster(request: Request) -> VoiceEventBroadcaster:
 
 def get_job_manager(request: Request) -> JobManager:
     return request.app.state.job_manager
+
+
+def get_books(request: Request) -> BookStore:
+    return request.app.state.books
+
+
+def get_queue(request: Request) -> ChapterQueue:
+    return request.app.state.chapter_queue

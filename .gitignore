@@ -17,6 +17,7 @@ docs/
 # Dogfood test output
 dogfood-output/
 jobs/
+books/
 
 # Optional engines: downloaded weights, server logs, local launch overrides
 models/
