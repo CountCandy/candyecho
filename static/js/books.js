@@ -577,15 +577,71 @@
         }
         queueState.textContent = text;
         queueToggle.textContent = queue.paused ? '▶ Continue' : '⏸ Pause';
+        renderReport();
         queueTrack.hidden = !(now && now.total);
         if (now && now.total) queueFill.style.width = `${(now.done / now.total) * 100}%`;
     }
+
+    function renderReport() {
+        const { report } = queue;
+        const over = !!(report && report.finished_at);
+        $('queueReport').hidden = !over;
+        if (!over) return;
+        const when = new Date(report.finished_at * 1000).toLocaleString();
+        const took = formatDuration(report.finished_at - report.started_at);
+        const extra = [
+            report.improved && `${report.improved} parts improved`,
+            report.retries && `${report.retries} ${report.retries === 1 ? 'retry' : 'retries'} after a failure`,
+        ].filter(Boolean).join(', ');
+        $('queueReportText').textContent = `Finished ${when}, after ${took}. ${report.text}${extra ? ` (${extra})` : ''}`;
+        $('queueReportFailed').replaceChildren(...report.failed.map(([title, reason]) => {
+            const line = document.createElement('li');
+            line.textContent = `${title}: ${reason}`;
+            return line;
+        }));
+    }
+
+    $('queueReportClose').addEventListener('click', () => run($('queueReportClose'), async () => {
+        queue = await api('/queue/report', 'DELETE');
+        renderQueue();
+    }));
+
+    // ---- telling the user it is done --------------------------------------
+
+    function showNotifications(settings) {
+        $('notifyDesktop').checked = settings.desktop;
+        $('notifyDesktopRow').hidden = !settings.desktop_supported;
+        $('notifyPhone').value = settings.phone;
+    }
+
+    async function saveNotifications() {
+        showNotifications(await api('/notifications', 'PUT', {
+            desktop: $('notifyDesktop').checked,
+            phone: $('notifyPhone').value.trim(),
+        }));
+    }
+
+    $('notifyDesktop').addEventListener('change', () => run(null, saveNotifications));
+    $('notifySave').addEventListener('click', () => run($('notifySave'), async () => {
+        await saveNotifications();
+        showToast('Saved', 'success');
+    }));
+    $('notifyTest').addEventListener('click', () => run($('notifyTest'), async () => {
+        await saveNotifications();
+        if (!$('notifyPhone').value && ($('notifyDesktopRow').hidden || !$('notifyDesktop').checked)) {
+            throw new Error('Choose a way to be told first');
+        }
+        await api('/notifications/test', 'POST');
+        showToast('Test sent. If nothing arrives, check the address and your notification settings.', 'success');
+    }));
+    api('/notifications').then(showNotifications).catch(() => {});
 
     async function loadQueue() {
         queue = await api('/queue');
         renderQueue();
         const signature = JSON.stringify([
-            queue.current && [queue.current.chapter_id, queue.current.polishing], queue.items.map((i) => i.chapter_id), queue.message,
+            queue.current && [queue.current.chapter_id, queue.current.polishing], queue.items.map((i) => i.chapter_id),
+            queue.message, queue.report && queue.report.finished_at,
         ]);
         if (signature !== queueSignature) {
             queueSignature = signature;

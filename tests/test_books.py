@@ -70,6 +70,7 @@ def running_app(tmp_path, monkeypatch, echo):
          patch("longecho.main.VoiceManager", Mock(return_value=voices)), \
          patch("longecho.main.AudioGenerator", Mock(return_value=echo)), \
          patch("longecho.chapter_queue.IDLE_POLL_SECONDS", 0.01), \
+         patch("longecho.chapter_queue.RETRY_DELAYS", (0, 0)), \
          patch("longecho.generation.segment_text", side_effect=lambda text: [text, "Second half."]):
         from longecho.main import app
         with TestClient(app) as http:

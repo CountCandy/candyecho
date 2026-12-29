@@ -50,6 +50,10 @@ class EngineError(RuntimeError):
     """A remote engine refused or failed a request (message is user-facing)."""
 
 
+class SetupError(EngineError):
+    """Something the user has to put right; trying again would change nothing."""
+
+
 # ---------------------------------------------------------------------------
 # Audio decoding
 # ---------------------------------------------------------------------------

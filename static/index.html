@@ -488,6 +488,28 @@
                     <div id="queueTrack" class="engine-bar" hidden><div id="queueFill" class="engine-bar-fill"></div></div>
                 </div>
 
+                <div id="queueReport" class="queue-bar" hidden>
+                    <div class="queue-top">
+                        <span id="queueReportText" class="queue-state"></span>
+                        <button type="button" id="queueReportClose" class="mini-btn">Dismiss</button>
+                    </div>
+                    <ul id="queueReportFailed" class="adv-hint"></ul>
+                </div>
+
+                <details id="notifyPanel" class="clip-lines">
+                    <summary>🔔 Tell me when it's done</summary>
+                    <label class="option-toggle" id="notifyDesktopRow">
+                        <input type="checkbox" id="notifyDesktop">
+                        <span>A notification on this PC</span>
+                    </label>
+                    <div class="book-row">
+                        <input type="url" id="notifyPhone" maxlength="300" placeholder="https://ntfy.sh/your-topic" aria-label="Phone notification address">
+                        <button type="button" id="notifySave" class="mini-btn">Save</button>
+                        <button type="button" id="notifyTest" class="mini-btn">Send a test</button>
+                    </div>
+                    <p class="adv-hint">For your phone: install the free <a href="https://ntfy.sh" target="_blank" rel="noopener">ntfy</a> app, subscribe to a topic with a name nobody would guess, and enter its address here. Messages pass through that server. They say how the run went, and can include book, chapter and clip-search names and error messages. Leave it empty to keep everything on this PC.</p>
+                </details>
+
                 <div id="bookBox" hidden>
                     <div class="book-row">
                         <select id="bookSelect" aria-label="Book"></select>

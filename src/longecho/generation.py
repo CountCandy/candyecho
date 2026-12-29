@@ -27,7 +27,7 @@ from .job_manager import (
     Job,
     JobManager,
 )
-from .remote_engines import EngineError
+from .remote_engines import SetupError
 from .schemas import CleaningOptions, GenerationSettings
 from .text_normalizer import NormalizationLevel, TextNormalizer
 from .text_segmenter import segment_text
@@ -320,7 +320,7 @@ async def generate_text(
     ``label`` names the batch in the list; ``title`` is for ``prepare_chunks``.
     """
     if settings.voice not in app_state.voice_manager.get_voice_names():
-        raise EngineError(f"Voice {settings.voice} not found")
+        raise SetupError(f"Voice {settings.voice} not found")
     engine = find_engine(app_state, settings.engine)
 
     # Off the event loop: a whole book takes seconds, which would otherwise
@@ -330,7 +330,7 @@ async def generate_text(
         settings.verify, title,
     )
     if not text_chunks:
-        raise EngineError("There is nothing left to speak after cleaning the text.")
+        raise SetupError("There is nothing left to speak after cleaning the text.")
 
     job_settings = {
         # An explicit seed reproduces a run; a blank one varies each time and is
@@ -365,18 +365,20 @@ async def generate_text(
     job = job_manager.create(
         text_chunks, voice=settings.voice, settings=job_settings, source_text=text
     )
-    async with aclosing(run_job(job, setup, job_manager)) as events:
-        async for event in events:
-            yield event
+    with app_state.awake.because(f"job {job.id}"):
+        async with aclosing(run_job(job, setup, job_manager)) as events:
+            async for event in events:
+                yield event
 
 
 async def continue_job(app_state, job: Job) -> AsyncGenerator[dict, None]:
     """Carry on with an interrupted job from its first unfinished chunk."""
     if job.voice not in app_state.voice_manager.get_voice_names():
-        raise EngineError(f"Voice '{job.voice}' is no longer available")
+        raise SetupError(f"Voice '{job.voice}' is no longer available")
     prepared: dict = {}
     async for event in setup_run(app_state, job.voice, job.settings or {}, prepared):
         yield event
-    async with aclosing(run_job(job, prepared["run"], app_state.job_manager)) as events:
-        async for event in events:
-            yield event
+    with app_state.awake.because(f"job {job.id}"):
+        async with aclosing(run_job(job, prepared["run"], app_state.job_manager)) as events:
+            async for event in events:
+                yield event

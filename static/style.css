@@ -1046,6 +1046,10 @@ button:disabled {
 }
 
 /* Option toggle (e.g. normalize volume) */
+.option-toggle[hidden] {
+    display: none;
+}
+
 .option-toggle {
     display: flex;
     align-items: center;
@@ -2318,4 +2322,18 @@ button:disabled {
 
 .flagged-why {
     margin: 0 0 10px 34px;
+}
+
+#queueReportFailed {
+    margin: 6px 0 0;
+    padding-left: 18px;
+}
+
+#queueReportFailed:empty {
+    display: none;
+}
+
+.adv-hint a {
+    color: inherit;
+    text-decoration: underline;
 }

@@ -425,6 +425,13 @@ async def resume_queue(queue: ChapterQueue = Depends(get_queue)):
     return queue.snapshot()
 
 
+@router.delete("/queue/report")
+async def dismiss_report(queue: ChapterQueue = Depends(get_queue)):
+    """Clear the report of the last finished run."""
+    queue.dismiss_report()
+    return queue.snapshot()
+
+
 @router.delete("/queue/{book_id}/{chapter_id}")
 async def unqueue_chapter(book_id: str, chapter_id: str, queue: ChapterQueue = Depends(get_queue)):
     """Take one chapter off the queue, stopping it if it is running."""

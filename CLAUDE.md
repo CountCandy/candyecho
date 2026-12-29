@@ -57,7 +57,7 @@ from echo_tts import load_model_from_hf
 src/longecho/
 ├── main.py                     # App startup (lifespan), web page, router wiring
 ├── routes/                     # HTTP endpoints: voices, text, engines, audition,
-│                               #   clip_finder, generate, jobs, books, openai_api
+│                               #   clip_finder, generate, jobs, books, notifications, openai_api
 ├── dependencies.py             # FastAPI dependencies (objects on app.state)
 ├── schemas.py                  # Request bodies, MAX_TEXT_CHARS
 ├── sse.py                      # Server-sent event formatting
@@ -69,6 +69,8 @@ src/longecho/
 ├── book_store.py               # Books and chapter scripts on disk (stdlib only)
 ├── chapter_queue.py            # Background worker that narrates chapters
 ├── quality_pass.py             # Going over a finished job: find weak chunks, improve them
+├── stay_awake.py               # Keeps Windows awake while there is work (stdlib only)
+├── notifications.py            # Desktop and ntfy messages when a run is over (stdlib only)
 ├── storyteller_export.py       # EPUB + M4B for Storyteller, built in the background
 ├── engine_setup.py             # setup_run: engine, voice and checks ready for a job (no HTTP)
 ├── audio_generator.py          # Echo chunk generation with context
@@ -153,6 +155,12 @@ uv run pytest tests/test_model_store.py tests/test_engine_servers.py tests/test_
   only if `_better` says so. `JobChunk.review` is what it decided (None: not looked
   at, or redone since) and `Job.review` that it finished, which is what makes it
   resumable. If the pass itself fails, the chapter still counts as narrated.
+- **Raise `SetupError` for what only the user can fix**, and `EngineError` for what
+  may pass: the queue retries everything except `SetupError`.
+- **Long work holds `app.state.awake.because(...)`**, on the event loop only: Windows
+  ties the request to the thread that made it.
+- **Nothing is sent off the PC unless the user entered an address.** `Notifier.send`
+  blocks and never raises; call it on a worker thread.
 - **Whisper hears 30 seconds.** `WhisperTranscriber` cuts longer audio at pauses;
   do not feed the model directly.
 - **Storyteller syncs by listening**, matching audio to the EPUB's text; it has no
