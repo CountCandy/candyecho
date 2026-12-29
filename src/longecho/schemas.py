@@ -237,3 +237,9 @@ class SaveClipsRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=80)
     # Clip ids, the main one first.
     clips: list[str] = Field(..., min_length=1, max_length=8)
+
+
+class NotificationSettings(BaseModel):
+    desktop: bool = True
+    # An ntfy address such as https://ntfy.sh/your-topic. Empty for none.
+    phone: str = Field("", max_length=300)

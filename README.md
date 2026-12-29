@@ -7,6 +7,7 @@ Generate coherent audio for arbitrary-length text using Echo-TTS, which has a ~3
 - Generate audio for arbitrary-length text
 - **Books and chapters** — import an EPUB or text file, split it into chapters, and queue them to be narrated with the tab closed
 - **Quality pass** — goes over each finished chapter, redoes its weak parts, and tells you which few to check by ear
+- **Made to be left alone** — retries failures, keeps Windows awake, and tells you when the book is done
 - **Clip finder** — give it hours of recordings and it finds the clips that make the best cloned voice, judged by the output and by your ears
 - **Storyteller export** — a clean ebook and a chaptered audiobook, ready to sync
 - Maintains voice coherence across chunks using blockwise inference
@@ -394,6 +395,26 @@ made. The pass costs one listen per part plus the retakes, so leaving best-of-N 
 and the pass on is the quicker way to a clean chapter; both together is the most
 thorough.
 
+#### Leaving it to run
+
+The queue is meant to be left alone for a night or longer:
+
+- **Failures are retried.** A chapter that fails is tried again after 15 seconds,
+  a minute and five minutes, from its last finished part. If the Drama 3 server
+  crashed or hangs it is restarted first, unless you started it yourself. A chapter
+  that still fails is skipped, and two in a row pause the queue. Problems that
+  waiting cannot fix, such as a missing voice, are not retried.
+- **Windows stays awake** while the queue, a generation, the clip finder or an
+  export is working. The screen can still turn off, and closing a laptop's lid or
+  choosing Sleep still puts it to sleep. A restart for Windows updates still
+  interrupts it: finished parts are kept, and **Continue** carries on.
+- **A report waits for you**: chapters done, parts to check by ear, and what failed.
+- **🔔 Tell me when it's done** shows a notification on the PC and, if you want,
+  sends one to your phone through [ntfy](https://ntfy.sh). Phone messages pass
+  through that server and can include book and chapter names, and anyone who knows
+  the topic can read them, so pick a name nobody would guess. It is off until you
+  enter an address.
+
 #### Exporting to Storyteller
 
 [Storyteller](https://storyteller-platform.gitlab.io/storyteller/) plays an ebook
@@ -432,6 +453,9 @@ POST   /books/{id}/chapters/{chapter}/merge    join onto the chapter before
 GET    /queue                                  what is running and waiting
 POST   /queue                                  {"book_id", "chapter_ids"?, "restart"?, "polish_only"?, "settings": {"voice", "polish"?, ...}}
 POST   /queue/pause, /queue/resume
+DELETE /queue/report                           clear the report of the last run
+GET    /notifications, PUT /notifications      {"desktop", "phone"}
+POST   /notifications/test
 DELETE /queue/{book}/{chapter}                 take a chapter off the queue
 POST   /books/{id}/export                      {"include_unnarrated"?, "partial"?}: build in the background
 GET    /books/{id}/export                      progress, and whether it is out of date
@@ -975,6 +999,8 @@ candyecho/
 │   ├── chapters.py                # Splits text into chapters
 │   ├── book_store.py              # Books and chapter scripts on disk
 │   ├── chapter_queue.py           # Narrates chapters in the background
+│   ├── stay_awake.py              # Keeps Windows from sleeping while there is work
+│   ├── notifications.py           # Says when a long job is over
 │   ├── quality_pass.py            # Finds and improves a chapter's weak parts
 │   ├── storyteller_export.py      # Clean EPUB + chaptered M4B
 │   ├── engine_setup.py            # Gets an engine and voice ready for a job

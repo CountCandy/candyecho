@@ -328,6 +328,16 @@ class ClipFinder:
     # --- the search ------------------------------------------------------
 
     async def _run(self, search: Search) -> None:
+        with self._app_state.awake.because("clip finder"):
+            await self._search(search)
+        if search.state in (DONE, FAILED):
+            await asyncio.to_thread(
+                self._app_state.notifier.send, f"Clip finder: {search.name}",
+                "The best clips are ready for you to compare." if search.state == DONE
+                else f"It had to stop: {search.error}",
+            )
+
+    async def _search(self, search: Search) -> None:
         steps: list[tuple[str, Callable[[Search], None]]] = [
             ("convert", self._convert),
             ("cut", self._cut),

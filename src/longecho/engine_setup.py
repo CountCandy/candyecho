@@ -16,7 +16,7 @@ from typing import Any, AsyncGenerator
 import torch
 
 from .engines import ECHO_KEY, ECHO_SAMPLE_RATE, Engine
-from .remote_engines import EngineError, wav_to_tensor
+from .remote_engines import EngineError, SetupError, wav_to_tensor
 from .schemas import DEFAULT_VERIFY_THRESHOLD
 from .take_verification import VERIFY_DEVICE, get_selector, reference_audio_for
 from .voice_manager import VoiceManager
@@ -53,7 +53,7 @@ def transcribe_voice_clip(app_state, wav_path: Path) -> str:
     text = get_reference_transcriber(app_state).transcribe(audio[0], rate)
     text = " ".join(_TRANSCRIPT_NOISE_RE.sub(" ", text or "").split())
     if not text:
-        raise EngineError(
+        raise SetupError(
             "No speech was recognised in the reference clip. Type its transcript "
             "in by hand under the voice list."
         )
@@ -99,7 +99,7 @@ async def _clip_for(app_state, voice_manager: VoiceManager, voice_name: str) -> 
     """
     wav_path = voice_manager.get_voice_path(voice_name)
     if wav_path is None:
-        raise EngineError(f"The reference audio for '{voice_name}' is missing.")
+        raise SetupError(f"The reference audio for '{voice_name}' is missing.")
     transcript = app_state.transcripts.get(voice_name)
     if not transcript:
         yield {
@@ -134,7 +134,7 @@ async def ensure_server(app_state, engine: Engine) -> AsyncGenerator[dict, None]
 
 def _require_download(app_state, engine: Engine) -> None:
     if not app_state.model_store.is_ready(engine.model_key):
-        raise EngineError(
+        raise SetupError(
             f"{engine.label} is not downloaded yet. Pick it in the Engine section "
             "and press Download."
         )
@@ -215,7 +215,7 @@ def find_engine(app_state, key: str) -> Engine | None:
         return None
     engine = app_state.engines.get(key)
     if engine is None:
-        raise EngineError(f"Engine '{key}' is not available")
+        raise SetupError(f"Engine '{key}' is not available")
     return engine
 
 
@@ -266,7 +266,7 @@ async def setup_run(
                 reference_audio_for, engine, voice_manager, voice
             )
         except Exception as e:
-            raise EngineError(f"Take verification unavailable: {e}") from e
+            raise SetupError(f"Take verification unavailable: {e}") from e
 
     run.voice_scorer, run.speaker_audio = await asyncio.to_thread(
         voice_scoring, app_state, engine, voice_manager, voice, run.selector, run.speaker_audio

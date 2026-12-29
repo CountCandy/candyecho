@@ -38,6 +38,7 @@ from .drama_markup import strip_directions
 from .engines import ECHO_KEY
 from .files import read_text, replace
 from .job_manager import Job, JobManager
+from .stay_awake import StayAwake
 from .text_cleaner import clean_text, resolve_rules
 from .text_normalizer import SOUND_TAGS
 
@@ -363,8 +364,9 @@ class Exporter:
 
     FILES = {"ebook": "book.epub", "audiobook": "book.m4b"}
 
-    def __init__(self, books: BookStore, job_manager: JobManager):
+    def __init__(self, books: BookStore, job_manager: JobManager, awake: StayAwake):
         self._books = books
+        self._awake = awake
         self._job_manager = job_manager
         self._builds: dict[str, _Build] = {}
         self._closing = threading.Event()
@@ -385,7 +387,8 @@ class Exporter:
         self, build: _Build, book: Book, items: list[ExportChapter], include_unnarrated: bool
     ) -> None:
         try:
-            await asyncio.to_thread(self._make, build, book, items, include_unnarrated)
+            with self._awake.because(f"export {book.id}"):
+                await asyncio.to_thread(self._make, build, book, items, include_unnarrated)
             logger.info(f"Exported '{book.title}' ({len(items)} chapters)")
         except Exception as e:
             logger.error(f"Export of '{book.title}' failed: {e}", exc_info=not isinstance(e, ExportError))

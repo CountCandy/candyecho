@@ -24,8 +24,21 @@ from .engines import build_engines
 from .file_watcher import FileWatcher
 from .job_manager import STATUS_COMPLETE, STATUS_RUNNING, STATUS_STOPPED, JobManager
 from .model_store import ModelStore
-from .routes import audition, books, clip_finder, engines, generate, jobs, openai_api, text, voices
+from .notifications import Notifier
+from .routes import (
+    audition,
+    books,
+    clip_finder,
+    engines,
+    generate,
+    jobs,
+    notifications,
+    openai_api,
+    text,
+    voices,
+)
 from .settings import Settings
+from .stay_awake import StayAwake
 from .storyteller_export import Exporter
 from .voice_event_broadcaster import VoiceEventBroadcaster
 from .voice_manager import VoiceManager
@@ -89,6 +102,8 @@ async def lifespan(app: FastAPI):
     # Optional engines (Drama 3) run in their own servers; nothing is
     # loaded or downloaded here, only the bookkeeping is set up.
     app.state.settings = Settings(os.environ.get("CANDYECHO_SETTINGS", "candyecho-settings.json"))
+    app.state.notifier = Notifier(app.state.settings)
+    app.state.awake = StayAwake()
     app.state.model_store = ModelStore(
         Path(os.environ.get("CANDYECHO_MODELS_DIR", "models")),
         dirs=app.state.settings.model_dirs,
@@ -127,7 +142,7 @@ async def lifespan(app: FastAPI):
     app.state.books = BookStore(books_dir, app.state.job_manager)
     app.state.chapter_queue = ChapterQueue(app.state, app.state.books, books_dir / "queue.json")
     app.state.chapter_queue.start()
-    app.state.exporter = Exporter(app.state.books, app.state.job_manager)
+    app.state.exporter = Exporter(app.state.books, app.state.job_manager, app.state.awake)
 
     clips_dir = Path(os.environ.get("CANDYECHO_CLIPS_DIR", "clip_finder"))
     app.state.clip_finder = ClipFinder(app.state, SearchStore(clips_dir))
@@ -257,7 +272,9 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="CandyEcho", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory="static"), name="static")
-for module in (voices, text, engines, audition, clip_finder, generate, jobs, books, openai_api):
+for module in (
+    voices, text, engines, audition, clip_finder, generate, jobs, books, notifications, openai_api
+):
     app.include_router(module.router)
 
 

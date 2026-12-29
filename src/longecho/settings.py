@@ -59,6 +59,20 @@ class Settings:
             self._write()
             return current
 
+    # -- telling the user that something is done -------------------------------
+
+    @property
+    def notifications(self) -> dict[str, Any]:
+        """``desktop`` (on this PC) and ``phone`` (an ntfy address, or empty)."""
+        value = self._data.get("notifications")
+        value = value if isinstance(value, dict) else {}
+        return {"desktop": value.get("desktop") is not False, "phone": str(value.get("phone") or "")}
+
+    def set_notifications(self, desktop: bool, phone: str) -> None:
+        with self._lock:
+            self._data["notifications"] = {"desktop": desktop, "phone": phone}
+            self._write()
+
     # -- where a model's weights live ----------------------------------------
 
     @property
