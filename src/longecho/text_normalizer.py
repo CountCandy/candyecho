@@ -41,6 +41,25 @@ SOUND_TAGS = frozenset({
 
 _SENTINEL = "\x00SOUND{}\x00"
 
+# An integer (optionally with thousands separators) and an optional decimal
+# part. The guards leave dotted sequences such as "1.2.3" alone.
+_NUMBER = re.compile(r"(?<!\d\.)\b(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d+))?\b(?!\.\d)")
+
+# "St." is Saint before a name ("St. Louis") and Street after one ("Main St.").
+_ST = re.compile(r"\bSt\.")
+# Text after "St." that closes the sentence: the end of the text or paragraph,
+# or a word that starts a sentence and is never a saint's name.
+_ST_SENTENCE_END = re.compile(
+    r"""["')\]]*(?:\s*\Z|[ \t]*\n\s*\n|\s+(?:The|He|She|It|They|We|You|I|A|An|In|On|At"""
+    r"""|But|And|This|That|There|Then|When|His|Her|Their)\b)"""
+)
+_ST_NAME = re.compile(r"\s+(?!(?:N|S|E|W|NE|NW|SE|SW)\b)[A-Z]")
+# "123 Main St. Suite 4", "42nd St. Station": a house number or an ordinal in
+# front means Street even though a capitalized word follows.
+_ST_ADDRESS = re.compile(
+    r"\b(?:\d{1,5}\s+(?:[NSEW]\.?\s+)?(?:[A-Z][\w'-]*\s+){1,3}|\d+(?:st|nd|rd|th)\s+)\Z"
+)
+
 
 class TextNormalizer:
     """
@@ -131,8 +150,9 @@ class TextNormalizer:
         for i, tag in enumerate(tags):
             # Keep the event as its own beat rather than glued to a word.
             text = text.replace(_SENTINEL.format(i), tag)
-        text = re.sub(r"\s+", " ", text)
-        text = re.sub(r"\s+([.,!?;:])", r"\1", text)
+        # Line breaks must survive: the segmenter turns them into pauses.
+        text = re.sub(r"[ \t]+", " ", text)
+        text = re.sub(r" ([.,!?;:])", r"\1", text)
         return text.strip()
 
     def _apply_normalization(self, text: str) -> str:
@@ -178,7 +198,6 @@ class TextNormalizer:
             r'\bMrs\.': 'Missus',
             r'\bMs\.': 'Miss',
             r'\bProf\.': 'Professor',
-            r'\bSt\.': 'Saint',
             r'\bJr\.': 'Junior',
             r'\bSr\.': 'Senior',
             r'\bvs\.': 'versus',
@@ -189,13 +208,15 @@ class TextNormalizer:
         for pattern, replacement in abbreviations.items():
             result = re.sub(pattern, replacement, result)
 
+        result = _ST.sub(self._expand_st, result)
+
         # Symbol expansions for TTS
         # Order matters - do these before number conversion
-        result = re.sub(r'\s*=\s*', ' equals ', result)  # = to equals
-        result = re.sub(r'\s*\+\s*', ' plus ', result)   # + to plus
+        result = re.sub(r'[ \t]*=[ \t]*', ' equals ', result)  # = to equals
+        result = re.sub(r'[ \t]*\+[ \t]*', ' plus ', result)   # + to plus
         result = re.sub(r'&', ' and ', result)           # & to and
         result = re.sub(r'(\d+)\s*%', r'\1 percent', result)  # 50% to 50 percent
-        result = re.sub(r'\s*@\s*', ' at ', result)      # @ to at
+        result = re.sub(r'[ \t]*@[ \t]*', ' at ', result)      # @ to at
         # Only expand slash between pure alphabetic words, but NOT in URLs/paths
         # Require space or start-of-string before the first word to avoid URL segments
         result = re.sub(r'(?<![:/.\w])([a-zA-Z]+)/([a-zA-Z]+)(?![:/.\w])', r'\1 or \2', result)
@@ -205,7 +226,7 @@ class TextNormalizer:
 
         # Convert numbers to words only in full mode
         if self._level == "full":
-            result = re.sub(r'\b(\d+)\b', self._number_to_words, result)
+            result = _NUMBER.sub(self._number_to_words, result)
 
         return result
 
@@ -234,37 +255,53 @@ class TextNormalizer:
             return f"{dollars} dollars and {cents} cents"
         return f"{amount} dollars"
 
+    def _expand_st(self, match: re.Match) -> str:
+        """Expand "St." to Saint or Street depending on its surroundings."""
+        text, start, end = match.string, match.start(), match.end()
+        if _ST_SENTENCE_END.match(text, end):
+            return "Street."
+        if _ST_NAME.match(text, end) and not _ST_ADDRESS.search(text[max(0, start - 60):start]):
+            return "Saint"
+        return "Street"
+
     def _number_to_words(self, match: re.Match) -> str:
-        """Convert a number to words (for numbers up to 999)."""
-        num = int(match.group(1))
-        return self._int_to_words(num) if num <= 999 else match.group(0)
+        """Spell out a number, reading any decimal part digit by digit.
+
+        A bare whole number above 999 is left as digits, because it is as likely
+        to be a year as a quantity. A thousands separator or a decimal part
+        settles that it is a quantity.
+        """
+        whole, decimals = match.group(1), match.group(2)
+        num = int(whole.replace(",", ""))
+        if num > 999 and "," not in whole and not decimals:
+            return match.group(0)
+        if num >= 10 ** 15:
+            return match.group(0)
+        words = self._int_to_words(num)
+        if decimals:
+            words += " point " + " ".join(self._int_to_words(int(d)) for d in decimals)
+        return words
 
     def _int_to_words(self, num: int) -> str:
-        """Convert an integer (0-999) to words."""
-        ones = ['', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine',
+        """Convert a non-negative integer below 10**15 to words."""
+        ones = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine',
                 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen',
                 'seventeen', 'eighteen', 'nineteen']
         tens = ['', '', 'twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety']
 
-        if num == 0:
-            return 'zero'
         if num < 20:
             return ones[num]
         if num < 100:
-            return tens[num // 10] + ('' if num % 10 == 0 else ' ' + ones[num % 10])
-
-        # 100-999
-        hundreds = num // 100
-        remainder = num % 100
-        result = ones[hundreds] + ' hundred'
-        if remainder > 0:
-            if remainder < 20:
-                result += ' ' + ones[remainder]
-            else:
-                result += ' ' + tens[remainder // 10]
-                if remainder % 10 > 0:
-                    result += ' ' + ones[remainder % 10]
-        return result
+            head, rest = tens[num // 10], num % 10
+        else:
+            for scale, name in (
+                (10 ** 12, 'trillion'), (10 ** 9, 'billion'), (10 ** 6, 'million'),
+                (1000, 'thousand'), (100, 'hundred'),
+            ):
+                if num >= scale:
+                    break
+            head, rest = f"{self._int_to_words(num // scale)} {name}", num % scale
+        return f"{head} {self._int_to_words(rest)}" if rest else head
 
     def _strip_parentheses(self, text: str) -> str:
         """
@@ -276,45 +313,33 @@ class TextNormalizer:
         WhisperD uses parens for non-speech events like "(coughs)",
         so we need to strip them to avoid content being skipped.
         Adding commas creates natural pauses where parentheses were.
+
+        Only spaces and tabs around a parenthesis are absorbed, never line
+        breaks, which the segmenter still needs to see.
         """
-        # Replace parenthetical content with comma-delimited version
-        # Pattern: text before ( content ) text after
-        # We want: text before, content, text after
-
         def add_commas(match: re.Match) -> str:
-            before = match.group(1)  # Text before opening paren
-            content = match.group(2)  # Content inside parens
-            after = match.group(3)    # Text after closing paren
+            source = match.string
+            before = source[match.start() - 1] if match.start() else "\n"
+            after = source[match.end()] if match.end() < len(source) else "\n"
+            if not match.group(1).strip():
+                return " "
+            if before == "\n":
+                lead = ""
+            else:
+                lead = " " if before in "(,:;-.!?" else ", "
+            tail = ", " if after.isalnum() else " "
+            return f"{lead}{match.group(1)}{tail}"
 
-            # Add comma before content if there's text before and no punctuation already
-            if before and before.rstrip() and not before.rstrip()[-1] in ',:;-':
-                before = before.rstrip() + ','
-
-            # Add comma after content if there's text after (not just punctuation)
-            after_stripped = after.lstrip()
-            if after_stripped and after_stripped[0].isalnum():
-                content = content + ','
-
-            return f"{before} {content} {after}"
-
-        # Process parentheses one at a time (handles nested by iterating)
-        result = text
-        while '(' in result and ')' in result:
-            # Match: (optional text before)(content)(optional text after)
-            new_result = re.sub(
-                r'(^|.*?)(?<![(\s])\s*\(([^()]+)\)\s*(?![)\s])(.*)$',
-                add_commas,
-                result,
-                count=1
-            )
-            if new_result == result:
-                # Fallback: just strip remaining parens
-                result = result.replace('(', '').replace(')', '')
-                break
-            result = new_result
+        # Each pass unwraps the innermost level, so nesting resolves outward.
+        result, found = text, 1
+        while found:
+            result, found = re.subn(r"[ \t]*\(([^()]*)\)[ \t]*", add_commas, result)
+        if '(' in result and ')' in result:
+            # Mismatched leftovers such as ") (".
+            result = result.replace('(', '').replace(')', '')
 
         # Clean up any double spaces, double commas, or comma-space-comma
-        result = re.sub(r',\s*,', ',', result)
+        result = re.sub(r',[ \t]*,', ',', result)
         result = re.sub(r' +', ' ', result)
         # Remove space before punctuation
         result = re.sub(r' ([.,!?;:])', r'\1', result)

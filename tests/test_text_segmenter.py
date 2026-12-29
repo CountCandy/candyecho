@@ -108,3 +108,29 @@ def test_segment_preserves_words_in_real_text():
         # This word should exist in the original text as a complete word
         assert f" {last_word} " in f" {text} " or text.startswith(last_word + " ") or text.endswith(" " + last_word), \
             f"Chunk {i} ends with partial word: '{last_word}'"
+
+
+@pytest.mark.parametrize("number", ["3.14159", "1,250,000"])
+def test_never_splits_inside_a_number(number):
+    # Slide the number across the whole split window.
+    for pad in range(140, 222):
+        text = "x" * (pad - 1) + " " + number + " and then more words follow" * 10
+        assert any(number in chunk for chunk in segment_text(text)), pad
+
+
+def test_closing_quote_stays_with_its_sentence():
+    text = "word " * 36 + '"I cannot stay." ' + "Then he left the room and walked on. " * 4
+    chunks = segment_text(text)
+    assert chunks[0].endswith('"I cannot stay."')
+    assert " ".join(chunks) == text.strip()
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("Heading\r\n\r\nNext", "Heading. Next"),
+    ("Heading\n   \nNext", "Heading. Next"),
+    ('"Stop."\n\nNext', '"Stop." Next'),
+    ("signed by the\nUnited States", "signed by the United States"),
+    ("First item\nSecond item", "First item, Second item"),
+])
+def test_line_breaks_become_pauses(text, expected):
+    assert segment_text(text) == [expected]

@@ -2,6 +2,8 @@
 
 import pytest
 
+from longecho.text_normalizer import TextNormalizer
+
 
 class TestTextNormalizerInit:
     """Tests for TextNormalizer initialization."""
@@ -375,3 +377,67 @@ class TestSoundTags:
         result = self._normalizer().normalize("It cost $5M. (sighs) That is a lot.")
         assert "5 million dollars" in result
         assert "(sighs)" in result
+
+
+class TestLineBreaks:
+    """The segmenter turns line breaks into pauses, so they must reach it."""
+
+    @pytest.mark.parametrize("text,expected", [
+        ("A heading\n\nNext para", "A heading\n\nNext para"),
+        ("Line one\nLine two", "Line one\nLine two"),
+        ("She sat. (sighs)\n\nThen left", "She sat. (sighs)\n\nThen left"),
+        ("Heading\n\n(an aside) here", "Heading\n\nan aside, here"),
+        ("One (two) three\n\nFour", "One, two, three\n\nFour"),
+    ])
+    def test_line_breaks_survive(self, text, expected):
+        assert TextNormalizer().normalize(text) == expected
+
+    def test_heading_is_separated_from_its_paragraph(self):
+        from longecho.text_segmenter import segment_text
+
+        text = TextNormalizer().normalize("The Early Years\n\nHe was born in Ohio.")
+        assert segment_text(text) == ["The Early Years. He was born in Ohio."]
+
+
+class TestFullNumbers:
+    @pytest.mark.parametrize("text,expected", [
+        ("1,250 people", "one thousand two hundred fifty people"),
+        ("2,000,017", "two million seventeen"),
+        ("$1,000,000 raised", "one million dollars raised"),
+        ("It is 3.14.", "It is three point one four."),
+        ("0.05", "zero point zero five"),
+        ("1,2,3 go", "one,two,three go"),
+        ("In 1984", "In 1984"),
+        ("v1.2.3", "v1.2.3"),
+        ("10.0.0.1", "10.0.0.1"),
+    ])
+    def test_full(self, text, expected):
+        assert TextNormalizer("full").normalize(text) == expected
+
+
+class TestSaintOrStreet:
+    @pytest.mark.parametrize("text,expected", [
+        ("St. Louis", "Saint Louis"),
+        ("In 1904 St. Louis hosted", "In 1904 Saint Louis hosted"),
+        ("on Main St. today", "on Main Street today"),
+        ("on Oak St., then", "on Oak Street, then"),
+        ("123 Main St. Suite 4", "123 Main Street Suite 4"),
+        ("42nd St. NW", "42nd Street NW"),
+        # The period also ended the sentence, so it has to stay.
+        ("He lives on Main St.", "He lives on Main Street."),
+        ("on Main St. The shop", "on Main Street. The shop"),
+        ("on Main St.\n\nNext", "on Main Street.\n\nNext"),
+    ])
+    def test_st(self, text, expected):
+        assert TextNormalizer().normalize(text) == expected
+
+
+def test_parentheses_scale_to_a_whole_book():
+    """Used to rescan the whole text per parenthesis: 37s for one novel."""
+    import time
+
+    text = "They met (as usual) and voted. " * 20_000
+    started = time.perf_counter()
+    result = TextNormalizer().normalize(text)
+    assert time.perf_counter() - started < 5
+    assert "(" not in result

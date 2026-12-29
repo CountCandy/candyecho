@@ -1,3 +1,4 @@
+import re
 from typing import List
 
 # Constants based on design
@@ -13,6 +14,14 @@ FALLBACK_SEARCH_WINDOW = 100
 
 SENTENCE_TERMINATORS = {'.', '!', '?'}
 CLAUSE_SEPARATORS = {',', ';'}
+# Words that cannot end a line of their own, so a break after one is a wrapped
+# line even when a capitalized name follows ("by the\nUnited States").
+_DANGLING_WORD = re.compile(
+    r"\b(?:the|a|an|of|and|or|but|to|in|on|at|by|for|from|with|into|as|than|that"
+    r"|is|are|was|were|his|her|its|their|our|my|your|Mister|Missus|Doctor|Saint)\Z"
+)
+CLOSING_QUOTES = {'"', "'", '”', '’'}
+CLOSERS = CLOSING_QUOTES | {')', ']'}
 
 
 def _normalize_text(text: str) -> str:
@@ -36,7 +45,11 @@ def _normalize_text(text: str) -> str:
     Returns:
         Normalized text with proper pauses
     """
-    import re
+    # Uniform line breaks with no stray spaces around them, so that "\r\n" and
+    # whitespace-only lines still count as consecutive newlines below.
+    text = text.replace('\r\n', '\n').replace('\r', '\n')
+    text = re.sub(r'[^\S\n]+', ' ', text)
+    text = re.sub(r' ?\n ?', '\n', text).strip()
 
     # Process text to handle newlines smartly
     result = []
@@ -50,14 +63,19 @@ def _normalize_text(text: str) -> str:
                 newline_count += 1
                 i += 1
 
-            # Check if previous character was punctuation
+            # Check if previous character was punctuation, looking past a closing
+            # quote so '"Stop."' does not become '"Stop.".'
             prev_char = result[-1] if result else ''
-            has_punctuation = prev_char in '.!?,;:'
+            k = len(result) - 1
+            while k > 0 and result[k] in CLOSING_QUOTES:
+                k -= 1
+            has_punctuation = k >= 0 and result[k] in '.!?,;:…'
             next_char = text[i] if i < len(text) else ''
 
             # Wrapped line: rejoin instead of inserting a pause.
             if newline_count == 1 and (
                 next_char.islower()
+                or _DANGLING_WORD.search(''.join(result[-12:]))
                 or (next_char in '"\'(' and text[i + 1:i + 2].islower())
             ):
                 if prev_char == '-':
@@ -113,23 +131,37 @@ def segment_text(text: str) -> List[str]:
         return [text]
 
     chunks = []
-    remaining = text
+    pos = 0  # an index, not a shrinking copy: that is quadratic on a whole book
 
-    while len(remaining) > MAX_CHUNK_SIZE:
+    while len(text) - pos > MAX_CHUNK_SIZE:
         # Start at max chunk size, search backward for boundary
-        split_point = _find_split_point(remaining[:MAX_CHUNK_SIZE + FALLBACK_SEARCH_WINDOW])
+        split_point = _find_split_point(text[pos:pos + MAX_CHUNK_SIZE + FALLBACK_SEARCH_WINDOW])
 
-        # Extract chunk and update remaining
-        chunk = remaining[:split_point].strip()
+        # Extract chunk and move past it
+        chunk = text[pos:pos + split_point].strip()
         if chunk:
             chunks.append(chunk)
-        remaining = remaining[split_point:].strip()
+        pos += split_point
+        while pos < len(text) and text[pos].isspace():
+            pos += 1
 
     # Add final chunk if any text remains
-    if remaining:
-        chunks.append(remaining)
+    if pos < len(text):
+        chunks.append(text[pos:])
 
     return chunks
+
+
+def _boundary_end(text: str, i: int) -> int | None:
+    """Index just past the punctuation at ``i``, or None if it is not a boundary.
+
+    Punctuation inside a token ("3.14", "1,250") is not a place to split. Closing
+    quotes and brackets stay with the text they close.
+    """
+    end = i + 1
+    while end < len(text) and text[end] in CLOSERS:
+        end += 1
+    return end if end == len(text) or text[end].isspace() else None
 
 
 def _find_split_point(text_window: str) -> int:
@@ -155,13 +187,13 @@ def _find_split_point(text_window: str) -> int:
 
     # Look for sentence boundaries (prefer closer to MAX_CHUNK_SIZE)
     for i in range(search_start - 1, search_end - 1, -1):
-        if text_window[i] in SENTENCE_TERMINATORS:
-            return i + 1
+        if text_window[i] in SENTENCE_TERMINATORS and (end := _boundary_end(text_window, i)):
+            return end
 
     # Fall back to clause separators in same range
     for i in range(search_start - 1, search_end - 1, -1):
-        if text_window[i] in CLAUSE_SEPARATORS:
-            return i + 1
+        if text_window[i] in CLAUSE_SEPARATORS and (end := _boundary_end(text_window, i)):
+            return end
 
     # Fall back to word boundaries - search FORWARD to complete current word
     # This gives larger chunks that end at natural word boundaries
