@@ -49,7 +49,7 @@ function renderFavorites() {
     if (favs.length === 0) {
         const empty = document.createElement('div');
         empty.className = 'voice-empty';
-        empty.textContent = 'Candy jar’s empty — pick a voice below and tap ☆ to sweeten it up.';
+        empty.textContent = 'The candy jar is empty. Pick a voice below and tap the star to put it here.';
         favoriteList.appendChild(empty);
         return;
     }
@@ -69,7 +69,7 @@ function makeVoiceRow(name) {
     fav.type = 'button';
     fav.className = 'voice-star on';
     fav.title = 'Remove from Sweet Treats';
-    fav.textContent = '★';
+    setIcon(fav, 'star-on');
     fav.addEventListener('click', (e) => { e.stopPropagation(); toggleFavorite(name); });
 
     const label = document.createElement('span');
@@ -84,21 +84,21 @@ function makeVoiceRow(name) {
     play.type = 'button';
     play.className = 'voice-btn voice-preview';
     play.title = 'Preview this voice';
-    play.textContent = '▶';
+    setIcon(play, 'play');
     play.addEventListener('click', (e) => { e.stopPropagation(); previewVoice(name); });
 
     const rename = document.createElement('button');
     rename.type = 'button';
     rename.className = 'voice-btn voice-rename';
     rename.title = 'Rename this voice';
-    rename.textContent = '✎';
+    setIcon(rename, 'edit');
     rename.addEventListener('click', (e) => { e.stopPropagation(); promptRename(name); });
 
     const del = document.createElement('button');
     del.type = 'button';
     del.className = 'voice-btn voice-delete';
     del.title = 'Delete this voice';
-    del.textContent = '🗑';
+    setIcon(del, 'trash');
     del.addEventListener('click', (e) => { e.stopPropagation(); deleteVoice(name); });
 
     row.append(fav, label, dur, play, rename, del);
@@ -112,7 +112,7 @@ function renderOthers() {
     if (others.length === 0) {
         const opt = document.createElement('option');
         opt.value = '';
-        opt.textContent = voices.length ? 'Every flavor’s a favorite ✨' : 'Jar’s empty — add a flavor below';
+        opt.textContent = voices.length ? 'Every flavor’s a favorite' : 'Jar’s empty — add a flavor below';
         otherVoices.appendChild(opt);
     } else {
         const placeholder = document.createElement('option');
@@ -152,7 +152,7 @@ function updateSelectedIndicator() {
         if (hasSel) {
             const strong = document.createElement('strong');
             strong.textContent = selectedVoice;
-            selectedVoiceBadge.append('🎙 ', strong,
+            selectedVoiceBadge.append(strong,
                 document.createTextNode(inFav ? ' · Sweet Treats' : ' · Unwrapped Candy'));
             selectedVoiceBadge.classList.add('has-voice');
         } else {
@@ -240,11 +240,11 @@ function updatePreviewButtons() {
         const btn = r.querySelector('.voice-preview');
         if (!btn) return;
         const on = r.dataset.voice === playingName;
-        btn.textContent = on ? '⏸' : '▶';
+        setIcon(btn, on ? 'pause' : 'play');
         btn.classList.toggle('playing', on);
     });
     const otherOn = otherVoices.value && otherVoices.value === playingName;
-    otherPreview.textContent = otherOn ? '⏸' : '▶';
+    setIcon(otherPreview, otherOn ? 'pause' : 'play');
     otherPreview.classList.toggle('playing', !!otherOn);
 }
 

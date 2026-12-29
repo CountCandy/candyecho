@@ -106,7 +106,7 @@ function handlePlaybackEnded() {
     isPlaying = false;
     playbackOffset = 0;
     currentSource = null;
-    playPauseIcon.textContent = '\u25B6';
+    setIcon(playPauseIcon, 'play');
     playPauseIcon.dataset.state = 'play';
     stopPlaybackLoop();
     updateTimeDisplay();
@@ -140,7 +140,7 @@ function resetPlaybackState() {
     totalDuration = 0;
 
     // Reset UI
-    playPauseIcon.textContent = '\u25B6';
+    setIcon(playPauseIcon, 'play');
     playPauseIcon.dataset.state = 'play';
     timeDisplay.textContent = '0:00 / 0:00';
     progressBar.style.width = '0%';
@@ -187,7 +187,7 @@ function startPlayback(fromOffset = playbackOffset) {
     playbackOffset = fromOffset;
 
     // Update UI
-    playPauseIcon.textContent = '\u23F8';
+    setIcon(playPauseIcon, 'pause');
     playPauseIcon.dataset.state = 'pause';
     audioPlayerDiv.classList.add('visible');
 
@@ -238,7 +238,7 @@ function stopPlayback() {
 
     // Update state
     isPlaying = false;
-    playPauseIcon.textContent = '\u25B6';
+    setIcon(playPauseIcon, 'play');
     playPauseIcon.dataset.state = 'play';
 
     // Stop animation loop
@@ -281,11 +281,11 @@ volumeSlider.addEventListener('input', () => {
 
     // Update volume icon
     if (volume === 0) {
-        volumeIcon.textContent = '\uD83D\uDD07';
+        setIcon(volumeIcon, 'volume-off');
     } else if (volume < 0.5) {
-        volumeIcon.textContent = '\uD83D\uDD09';
+        setIcon(volumeIcon, 'volume-low');
     } else {
-        volumeIcon.textContent = '\uD83D\uDD0A';
+        setIcon(volumeIcon, 'volume');
     }
 });
 

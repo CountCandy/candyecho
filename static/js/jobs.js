@@ -26,7 +26,7 @@ function makeJobRow(job) {
     state.className = 'job-state';
     const mins = Math.round((job.audio_duration || 0) / 60);
     state.textContent = job.complete
-        ? `${job.total} chunks · ${mins} min`
+        ? `${job.total} chunk${job.total === 1 ? '' : 's'} · ${mins || '< 1'} min`
         : `${job.done}/${job.total} chunks · unfinished`;
     head.append(title, state);
     row.appendChild(head);
@@ -47,7 +47,7 @@ function makeJobRow(job) {
         const resume = document.createElement('button');
         resume.type = 'button';
         resume.className = 'mini-btn';
-        resume.textContent = '▶ Resume';
+        setIcon(resume, 'play', 'Resume');
         resume.addEventListener('click', () => resumeJob(job.id));
         actions.appendChild(resume);
     }
@@ -58,12 +58,12 @@ function makeJobRow(job) {
         const play = document.createElement('button');
         play.type = 'button';
         play.className = 'mini-btn';
-        play.textContent = '▶ Play';
+        setIcon(play, 'play', 'Play');
         play.addEventListener('click', () => {
             let player = row.querySelector('audio');
             if (player) {
                 player.remove();
-                play.textContent = '▶ Play';
+                setIcon(play, 'play', 'Play');
                 return;
             }
             player = document.createElement('audio');
@@ -72,19 +72,20 @@ function makeJobRow(job) {
             player.autoplay = true;
             player.src = `/jobs/${encodeURIComponent(job.id)}/audio?format=wav`;
             row.appendChild(player);
-            play.textContent = '⏹ Close player';
+            setIcon(play, 'stop', 'Close player');
         });
         actions.appendChild(play);
 
         for (const [label, href] of [
-            ['⬇ WAV', `/jobs/${encodeURIComponent(job.id)}/audio?format=wav`],
-            ['⬇ MP3', `/jobs/${encodeURIComponent(job.id)}/audio?format=mp3`],
-            ['⬇ SRT', `/jobs/${encodeURIComponent(job.id)}/subtitles?format=srt`],
+            ['WAV', `/jobs/${encodeURIComponent(job.id)}/audio?format=wav`],
+            ['MP3', `/jobs/${encodeURIComponent(job.id)}/audio?format=mp3`],
+            ['SRT', `/jobs/${encodeURIComponent(job.id)}/subtitles?format=srt`],
         ]) {
             const link = document.createElement('a');
             link.className = 'mini-btn';
             link.href = href;
-            link.textContent = label;
+            link.title = `Download as ${label}`;
+            setIcon(link, 'download', label);
             actions.appendChild(link);
         }
     }
@@ -93,7 +94,7 @@ function makeJobRow(job) {
         const chunksBtn = document.createElement('button');
         chunksBtn.type = 'button';
         chunksBtn.className = 'mini-btn';
-        chunksBtn.textContent = '✂ Chunks';
+        setIcon(chunksBtn, 'cut', 'Chunks');
         chunksBtn.title = 'Listen to each chunk and redo one that came out badly';
         chunksBtn.addEventListener('click', () => toggleJobChunks(job.id, row, chunksBtn));
         actions.appendChild(chunksBtn);
@@ -102,15 +103,15 @@ function makeJobRow(job) {
     const copy = document.createElement('button');
     copy.type = 'button';
     copy.className = 'mini-btn';
-    copy.textContent = '📋 Copy text';
+    setIcon(copy, 'copy', 'Copy text');
     copy.title = 'Copy the text this batch was made from';
     copy.addEventListener('click', () => copyJobText(job.id, copy));
     actions.appendChild(copy);
 
     const del = document.createElement('button');
     del.type = 'button';
-    del.className = 'mini-btn';
-    del.textContent = '🗑';
+    del.className = 'mini-btn icon-only';
+    setIcon(del, 'trash');
     del.title = 'Delete this batch';
     del.addEventListener('click', () => deleteJob(job.id));
     actions.appendChild(del);
@@ -146,7 +147,7 @@ async function copyJobText(jobId, button) {
         if (!resp.ok) throw new Error('Could not load the text of this batch');
         const data = await resp.json();
         await copyToClipboard(data.text);
-        button.textContent = '✓ Copied';
+        button.textContent = 'Copied';
         if (!data.exact) {
             showToast('Copied. This batch predates saved prompts, so it is the text as prepared for speech, not exactly as typed.', 'info');
         }
@@ -166,9 +167,8 @@ async function loadJobs() {
         jobsList.textContent = '';
         if (jobsCount) {
             const unfinished = jobs.filter((j) => !j.complete).length;
-            jobsCount.textContent = jobs.length
-                ? `(${jobs.length}${unfinished ? `, ${unfinished} unfinished` : ''})`
-                : '';
+            jobsCount.textContent = jobs.length || '';
+            jobsCount.title = unfinished ? `${unfinished} unfinished` : '';
         }
         if (!jobs.length) {
             jobsList.textContent = 'Nothing saved yet — your next batch will appear here.';
@@ -207,14 +207,14 @@ async function toggleJobChunks(jobId, row, button) {
     const open = row.querySelector('.job-chunks');
     if (open) {
         open.remove();
-        button.textContent = '✂ Chunks';
+        button.textContent = 'Chunks';
         return;
     }
     const box = document.createElement('div');
     box.className = 'job-chunks';
     box.textContent = 'Loading chunks…';
     row.appendChild(box);
-    button.textContent = '✂ Hide chunks';
+    button.textContent = 'Hide chunks';
     try {
         const resp = await fetch(`/jobs/${encodeURIComponent(jobId)}`);
         if (!resp.ok) throw new Error(`Server error: ${resp.status}`);
@@ -248,27 +248,27 @@ function makeChunkRow(jobId, chunk, jobRow) {
 
     const play = document.createElement('button');
     play.type = 'button';
-    play.className = 'mini-btn';
-    play.textContent = '▶';
+    play.className = 'mini-btn icon-only';
+    setIcon(play, 'play');
     play.title = 'Play this chunk';
     const player = new Audio();
-    player.addEventListener('ended', () => { play.textContent = '▶'; });
+    player.addEventListener('ended', () => { setIcon(play, 'play'); });
     play.addEventListener('click', () => {
         if (!player.paused) {
             player.pause();
-            play.textContent = '▶';
+            setIcon(play, 'play');
             return;
         }
         if (!player.src) player.src = chunkAudioUrl(jobId, chunk.index);
         player.currentTime = 0;
         player.play().catch(() => {});
-        play.textContent = '⏸';
+        setIcon(play, 'pause');
     });
 
     const redo = document.createElement('button');
     redo.type = 'button';
     redo.className = 'mini-btn';
-    redo.textContent = '↻ Redo';
+    setIcon(redo, 'redo', 'Redo');
     redo.title = 'Generate this chunk again with a new seed';
     redo.addEventListener('click', async () => {
         redo.disabled = true;
@@ -283,7 +283,7 @@ function makeChunkRow(jobId, chunk, jobRow) {
             if (!resp.ok) throw new Error(data.detail || `Server error: ${resp.status}`);
             player.pause();
             player.src = chunkAudioUrl(jobId, chunk.index);
-            play.textContent = '▶';
+            setIcon(play, 'play');
             // The whole-batch player, if open, is now stale.
             const whole = jobRow.querySelector('.job-player');
             if (whole) whole.src = `/jobs/${encodeURIComponent(jobId)}/audio?format=wav&t=${Date.now()}`;
@@ -294,7 +294,7 @@ function makeChunkRow(jobId, chunk, jobRow) {
         }
         redo.disabled = false;
         play.disabled = false;
-        redo.textContent = '↻ Redo';
+        redo.textContent = 'Redo';
     });
 
     line.append(number, text);
@@ -330,3 +330,7 @@ async function resumeJob(id) {
 }
 
 if (jobsRefresh) jobsRefresh.addEventListener('click', loadJobs);
+document.addEventListener('candy:tab', (event) => {
+    // Up to date when opened, but never pulling the list out from under a player.
+    if (event.detail.tab === 'batches' && !jobsList.querySelector('audio, .job-chunks')) loadJobs();
+});

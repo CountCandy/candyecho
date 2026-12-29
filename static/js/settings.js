@@ -41,7 +41,7 @@ if (advSeedLast) {
 function showUsedSeed(seed) {
     if (!advSeedLast || seed == null) return;
     advSeedLast.dataset.seed = String(seed);
-    advSeedLast.textContent = `🎲 last run used seed ${seed} — click to reuse`;
+    advSeedLast.textContent = `Last run used seed ${seed}. Click to reuse it`;
     advSeedLast.hidden = false;
 }
 
@@ -187,7 +187,7 @@ function resetVerifyReport() {
 function reportVoiceMatch(summary) {
     if (!genVoiceMatch || !summary || typeof summary.mean !== 'number') return;
     const pct = (v) => (v * 100).toFixed(1) + '%';
-    let text = `🎙 Voice match to the sample: ${pct(summary.mean)}`;
+    let text = `Voice match to the sample: ${pct(summary.mean)}`;
     if (summary.chunks > 1) {
         text += ` across ${summary.chunks} chunks · lowest ${pct(summary.lowest)} (chunk ${summary.lowest_chunk + 1})`;
     }
@@ -207,7 +207,7 @@ function reportVerification(data) {
 
     const total = (data.candidates || []).length;
     const wer = ((best.wer || 0) * 100).toFixed(1);
-    const flag = data.acceptable ? '' : ' ⚠️';
+    const flag = data.acceptable ? '' : ' (still poor)';
     // Voice match of the kept take, and the spread across takes, so it is
     // visible how much choosing by voice actually bought.
     let voice = '';
@@ -222,6 +222,6 @@ function reportVerification(data) {
     }
     genVerify.hidden = false;
     genVerify.textContent =
-        `🎧 chunk ${data.chunk + 1}: kept take ${data.winner + 1}/${total} · ${wer}% word error${flag}${voice}` +
+        `Chunk ${data.chunk + 1}: kept take ${data.winner + 1}/${total} · ${wer}% word error${flag}${voice}` +
         (verifyStats.retakes ? ` · ${verifyStats.retakes}/${verifyStats.chunks} chunks improved by a retake` : '');
 }

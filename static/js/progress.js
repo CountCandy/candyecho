@@ -19,8 +19,16 @@ function mulberry32(a) {
 }
 const _cClamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const _cLerp = (a, b, t) => a + (b - a) * t;
-// Colour flows along the stick: bubblegum pink -> orchid -> grape.
-const _CRUST_STOPS = [[0, [255, 99, 176]], [0.5, [201, 92, 238]], [1, [167, 89, 245]]];
+// The sugar's colours belong to the theme: --crust-1 to --crust-3 flow along the
+// stick, --gem marks the milestones. All are #rrggbb.
+const _cssColor = (name) => {
+    const hex = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+    return [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+};
+let _CRUST_STOPS = [];
+function readCrustColors() {
+    _CRUST_STOPS = [[0, _cssColor('--crust-1')], [0.5, _cssColor('--crust-2')], [1, _cssColor('--crust-3')]];
+}
 function _colorAt(t) {
     t = _cClamp(t, 0, 1);
     for (let i = 1; i < _CRUST_STOPS.length; i++) {
@@ -64,8 +72,9 @@ function buildCrustSVG(W, H) {
     let s = '<svg class="gen-crust" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + W + ' ' + H
         + '" preserveAspectRatio="none" style="width:' + W + 'px;height:100%">'
         + '<defs>'
-        + '<linearGradient id="genCore" x1="0" x2="1"><stop offset="0" stop-color="#ff63b0"/>'
-        + '<stop offset="0.5" stop-color="#c95cee"/><stop offset="1" stop-color="#a759f5"/></linearGradient>'
+        + '<linearGradient id="genCore" x1="0" x2="1">'
+        + _CRUST_STOPS.map(([at, c]) => '<stop offset="' + at + '" stop-color="' + _cRgba(c, 1) + '"/>').join('')
+        + '</linearGradient>'
         + '<filter id="genSoft" x="-20%" y="-60%" width="140%" height="220%"><feGaussianBlur stdDeviation="2.6"/></filter>'
         + '</defs>';
     // Coated spine (a soft glow copy + the solid core) spanning the full stick;
@@ -93,16 +102,16 @@ function buildCrustSVG(W, H) {
     crystals.sort((a, b) => a.size - b.size);
     for (const c of crystals) s += _crystal(c.x, c.y, c.size, c.rot, c.base, rng);
 
-    // Larger turquoise milestone gem at every 5% mark, on top with a soft glow.
-    const TURQ = [64, 224, 208];
+    // Larger milestone gem at every 5% mark, on top with a soft glow.
+    const gem = _cssColor('--gem');
     for (let i = 1; i <= 20; i++) {
         const px = W * (i * 5) / 100;
         const mr = mulberry32(0x7EA1 + i * 997);
         const size = 18 + mr() * 4;          // a little bigger than the crust crystals
         const rot = (mr() - 0.5) * 34;
         const y = cy - 2 - mr() * 3;
-        s += '<ellipse cx="' + px.toFixed(1) + '" cy="' + cy + '" rx="' + (size * 0.72).toFixed(1) + '" ry="' + (size * 0.85).toFixed(1) + '" fill="rgba(64,224,208,0.30)" filter="url(#genSoft)"/>';
-        s += _crystal(px, y, size, rot, TURQ, mr);
+        s += '<ellipse cx="' + px.toFixed(1) + '" cy="' + cy + '" rx="' + (size * 0.72).toFixed(1) + '" ry="' + (size * 0.85).toFixed(1) + '" fill="' + _cRgba(gem, 0.3) + '" filter="url(#genSoft)"/>';
+        s += _crystal(px, y, size, rot, gem, mr);
     }
     return s + '</svg>';
 }
@@ -110,8 +119,47 @@ function buildCrustSVG(W, H) {
 function buildGenCrust() {
     if (!genTrack || !genReveal) return;
     const W = Math.max(1, Math.round(genTrack.clientWidth));
+    readCrustColors();
     genReveal.innerHTML = buildCrustSVG(W, 42);
 }
+
+// The big stick of rock candy in the page's header, made of the same crystals.
+function drawRockCandy() {
+    const box = document.getElementById('rockCandy');
+    if (!box) return;
+    readCrustColors();
+    const W = 760, H = 330, rng = mulberry32(0x5CA9D1);
+    const gem = _cssColor('--gem');
+    // Lies at a slant, from the bare stick at the lower left into the crust.
+    const at = (t) => [t * W, H - t * H * 0.8];
+    const [x0, y0] = at(0), [x1, y1] = at(1);
+    const length = Math.hypot(x1 - x0, y1 - y0);
+    const across = [(y0 - y1) / length, (x1 - x0) / length];
+    const crystals = [];
+    for (let i = 0; i < 330; i++) {
+        const t = 0.26 + 0.8 * rng();
+        const taper = Math.min(1, Math.sqrt((t - 0.255) * 6));          // rounds off onto the stick
+        const off = (rng() + rng() - 1) * 60 * taper;
+        const x = at(t)[0] + off * across[0];
+        const y = at(t)[1] + off * across[1];
+        const size = (14 + Math.pow(rng(), 2) * 44) * (0.45 + 0.55 * taper);
+        let base = _cShade(_colorAt((t - 0.26) / 0.74), 0.85 + rng() * 0.35);
+        const pick = rng();
+        if (pick < 0.07) base = gem;
+        else if (pick < 0.17) base = _cMix(base, [255, 250, 245], 0.6);
+        crystals.push({ x, y, size, rot: -22 + off * 0.9 + (rng() - 0.5) * 50, base });
+    }
+    crystals.sort((a, b) => a.size - b.size);
+    box.innerHTML = '<svg viewBox="0 0 ' + W + ' ' + H + '" xmlns="http://www.w3.org/2000/svg">'
+        + '<line x1="' + (x0 - 60) + '" y1="' + (y0 + 17) + '" x2="' + x1 + '" y2="' + y1 + '" stroke="var(--stick-shade)" stroke-width="15" stroke-linecap="round"/>'
+        + '<line x1="' + (x0 - 60) + '" y1="' + (y0 + 14) + '" x2="' + x1 + '" y2="' + (y1 - 3) + '" stroke="var(--stick)" stroke-width="9" stroke-linecap="round"/>'
+        + crystals.map((c) => _crystal(c.x, c.y, c.size, c.rot, c.base, rng)).join('') + '</svg>';
+}
+
+document.addEventListener('candy:theme', () => {
+    drawRockCandy();
+    if (genProgress && genProgress.classList.contains('visible')) buildGenCrust();
+});
 
 // Rotating flavor text shown while a batch is cooking. The first five are the
 // headline messages; the rest are extra puns to keep long batches sweet.

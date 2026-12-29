@@ -98,6 +98,17 @@ def test_root_endpoint(mock_dependencies):
         assert response.status_code in [200, 404]
 
 
+@pytest.mark.parametrize("path", ["/", "/static/style.css", "/static/js/core.js"])
+def test_an_updated_page_is_not_hidden_by_the_browsers_cache(mock_dependencies, path):
+    from longecho.main import app
+
+    with TestClient(app) as client:
+        first = client.get(path)
+        assert first.headers["cache-control"] == "no-cache"
+        again = client.get(path, headers={"If-None-Match": first.headers["etag"]})
+        assert again.headers["cache-control"] == "no-cache"
+
+
 def test_generate_validation_empty_text(mock_dependencies):
     """Test that generate endpoint rejects empty text"""
     from longecho.main import app

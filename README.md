@@ -12,7 +12,7 @@ Generate coherent audio for arbitrary-length text using Echo-TTS, which has a ~3
 - **Storyteller export** — a clean ebook and a chaptered audiobook, ready to sync
 - Maintains voice coherence across chunks using blockwise inference
 - Real-time streaming — audio plays as it generates
-- Web interface with dark, light, and 🍬 candy themes
+- Web interface with three colour schemes: Black cherry, Peppermint and Salted caramel
 - Organize voices into **Sweet Treats** (favorites, expanded) and **Unwrapped Candy** (a space-saving dropdown), with preview, rename, durations, and drag-and-drop upload
 - Optional volume normalization (even out voices that come out too quiet or loud)
 - Download generated audio as WAV or MP3
@@ -148,7 +148,7 @@ stop, so the reader hears *"Once in control. Se. 9299_001.indd 2. 12/13/2016
 1:58:29 PM. PROPERTY OF THE MIT PRESS…"* — and the real sentence never
 reassembles.
 
-The **📖 Textbook cleaning** panel in the web UI fixes this before anything else
+The **Textbook cleaning** panel in the web UI fixes this before anything else
 runs. Rules can be toggled individually, or set with a preset:
 
 | Preset | What it does |
@@ -257,7 +257,7 @@ Text is chunked to ~12-15 seconds of audio each, so that a previous chunk plus a
 
 ### Best-of-N Takes (accuracy check)
 
-Echo occasionally drops or invents a word. With **🎧 Best-of-N takes** enabled in
+Echo occasionally drops or invents a word. With **Best-of-N takes** enabled in
 the advanced panel, each chunk is generated several times in a single batched
 diffusion pass, every take is transcribed, and the one that actually matches the
 text is kept.
@@ -344,7 +344,7 @@ harmless) appear only on the first run after starting CandyEcho.
 
 ### Books, Chapters and the Queue
 
-The **📚 Books & chapters** panel turns a book into chapters and narrates them one
+The **Books** tab turns a book into chapters and narrates them one
 after another. The queue runs inside CandyEcho, so the browser tab can be closed.
 
 **Getting a book in.** Import an `.epub`, which is split by its own table of
@@ -357,7 +357,7 @@ narrated.
 
 **Narrating.** Chapters use the voice, engine and settings chosen on the page when
 you queue them. With Drama 3, a chapter's script can carry direction tags, typed
-or written by **✨ Add direction tags**. A chapter's heading is never cleaned away
+or written by **Add direction tags**. A chapter's heading is never cleaned away
 as a page header.
 
 - **Pause** stops after the current chunk; **Continue** carries on from there.
@@ -372,7 +372,7 @@ as a page header.
 
 #### Quality pass
 
-With **✨ Quality pass after each chapter** ticked, a finished chapter is gone over
+With **Quality pass after each chapter** ticked, a finished chapter is gone over
 before the queue moves on. The best-of-N models listen to every part and compare it
 with the rest of the chapter. A part is suspect if several words in a row are
 missing or added, if it repeats itself or ends early, or if its wording, voice or
@@ -385,9 +385,9 @@ eating the night: it gives up on a part when a round brings no improvement, whic
 usually means a name the checkers cannot spell, and a chapter gets at most one and
 a half new takes per part.
 
-What is still in doubt is marked **👂** on the chapter: play it, redo it, or press
+What is still in doubt is marked with an ear on the chapter: play it, redo it, or press
 **Sounds fine**. Each entry says what was expected and what was heard. Chapters
-narrated without the pass can be gone over later with **✨**, and it can be run
+narrated without the pass can be gone over later with the sparkles button, and it can be run
 again on ones that were.
 
 It works alongside best-of-N, which picks between takes while a chapter is being
@@ -409,7 +409,7 @@ The queue is meant to be left alone for a night or longer:
   choosing Sleep still puts it to sleep. A restart for Windows updates still
   interrupts it: finished parts are kept, and **Continue** carries on.
 - **A report waits for you**: chapters done, parts to check by ear, and what failed.
-- **🔔 Tell me when it's done** shows a notification on the PC and, if you want,
+- **Tell me when it's done** shows a notification on the PC and, if you want,
   sends one to your phone through [ntfy](https://ntfy.sh). Phone messages pass
   through that server and can include book and chapter names, and anyone who knows
   the topic can read them, so pick a name nobody would guess. It is off until you
@@ -476,7 +476,7 @@ hours; everything after that is saved to the batch, and **Download** fetches the
 whole thing. Joining a long book needs the `ffmpeg` command on your PATH (it
 ships with the FFmpeg build above); without it the audio is joined in memory.
 
-The **🗄️ Saved batches** panel lists everything with a download for WAV, MP3 or
+The **Saved batches** tab lists everything with a download for WAV, MP3 or
 SRT. An unfinished batch gets a **Resume** button: generation restarts at the
 first chunk that never completed, and the last finished chunk's audio is
 re-encoded into the continuation latent, so the join sounds the same as it would
@@ -740,7 +740,7 @@ clips.
 
 ### Finding the best clips automatically
 
-**🔎 Find the best clips for a voice** takes recordings of one person, from a
+The **Clip finder** tab takes recordings of one person, from a
 handful of clips to many hours, and works out which parts make the best cloned
 voice. It runs in the background:
 
@@ -773,7 +773,7 @@ Transcripts are made by speech recognition, so read the winner's through once.
 ### Auditioning clips
 
 Not every clip clones equally well, and more clips is not always better. With
-at least one extra clip ticked, **🎧 Audition these clips** finds out which to
+at least one extra clip ticked, **Audition these clips** finds out which to
 use. It generates the same two-sentence line:
 
 - from each clip on its own,
@@ -835,7 +835,7 @@ that spans a chunk edge, so the markup behaves as if the script were sent whole.
 The markup is also shielded from text cleaning and normalisation, which would
 otherwise spell `<soft>` out as words.
 
-The **✨ Add direction tags** button (shown when Drama 3 is selected) has a
+The **Add direction tags** button (shown when Drama 3 is selected) has a
 local language model write this markup for you, like the enhance button on
 Fish Audio's site. Your words are protected: every passage the model returns is
 checked, and if anything other than markup changed it is retried and then left
@@ -1031,7 +1031,8 @@ candyecho/
 │   ├── voice_event_broadcaster.py # Live voice events
 │   └── _vendor/echo_tts/          # Vendored Echo-TTS inference code
 ├── static/
-│   ├── index.html, style.css      # Web UI
+│   ├── index.html, style.css      # Web UI; icons.css holds the icons
+│   ├── fonts/                     # Bundled fonts and their licences
 │   ├── js/                        # Client-side logic, one file per panel
 │   └── lamejs.min.js              # Vendored MP3 encoder
 ├── scripts/                       # Drama 3 setup, quality measurements
@@ -1073,6 +1074,11 @@ See `src/longecho/_vendor/echo_tts/LICENSE` for full license text.
 - **[lamejs](https://github.com/zhuker/lamejs)** by zhuker - LGPL-3.0 License (client-side MP3 encoding)
 
 See `static/LICENSE-lamejs` for details.
+
+- **Figtree** and **Shrikhand** fonts - SIL Open Font License 1.1
+- **Icons** from [Lucide](https://lucide.dev) - ISC License
+
+See `static/fonts/` for the full texts.
 
 Drama 3 is not bundled: its code is installed by `scripts/setup_engines.sh`
 and its weights are downloaded on request, under their own licence.

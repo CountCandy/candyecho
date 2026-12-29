@@ -1,26 +1,383 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="cherry">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>CandyEcho — Sweet-Talking TTS</title>
+    <link rel="stylesheet" href="/static/icons.css">
     <link rel="stylesheet" href="/static/style.css">
+    <script>
+        // Before the first paint, so the page never flashes in the wrong colours.
+        (() => {
+            const saved = localStorage.getItem('theme');
+            const renamed = { candy: 'cherry', light: 'peppermint', dark: 'caramel' };
+            const theme = renamed[saved] || saved;
+            if (['cherry', 'peppermint', 'caramel'].includes(theme)) document.documentElement.dataset.theme = theme;
+        })();
+    </script>
 </head>
 <body>
     <div class="toast-container" id="toastContainer"></div>
-    <div class="container">
-        <div class="header">
-            <h1>CandyEcho</h1>
-            <button class="theme-toggle" id="themeToggle" title="Toggle theme">🌙</button>
-        </div>
-        <p class="subtitle">Sweet-talking synthesis — long-form text-to-speech with a sugar rush 🍬</p>
 
-        <form id="generateForm">
-            <div class="engine-section" id="engineSection">
-                <div class="voice-label-row">
-                    <label for="engineSelect">Engine:</label>
+    <header class="masthead">
+        <div id="rockCandy" class="rock-candy" aria-hidden="true"></div>
+        <div class="masthead-inner">
+            <div class="brand">
+                <h1>CandyEcho</h1>
+                <p class="subtitle">Sweet-talking synthesis for long reads</p>
+            </div>
+            <div class="masthead-side">
+                <button type="button" id="nowEngine" class="now-engine" title="Show the engine settings"></button>
+                <div id="themePicker" class="theme-picker" role="group" aria-label="Colours"></div>
+            </div>
+            <nav class="tabs" role="tablist" aria-label="Sections">
+                <button type="button" role="tab" id="tabbtn-speak" class="tab" data-tab="speak" data-icon="voice" aria-controls="tab-speak" aria-selected="true">Speak</button>
+                <button type="button" role="tab" id="tabbtn-books" class="tab" data-tab="books" data-icon="book" aria-controls="tab-books" aria-selected="false">Books <span id="queueBadge" class="tab-count"></span></button>
+                <button type="button" role="tab" id="tabbtn-clips" class="tab" data-tab="clips" data-icon="search" aria-controls="tab-clips" aria-selected="false">Clip finder <span id="clipsBadge" class="tab-count"></span></button>
+                <button type="button" role="tab" id="tabbtn-batches" class="tab" data-tab="batches" data-icon="archive" aria-controls="tab-batches" aria-selected="false">Saved batches <span id="jobsCount" class="tab-count"></span></button>
+                <button type="button" role="tab" id="tabbtn-guide" class="tab" data-tab="guide" data-icon="help" aria-controls="tab-guide" aria-selected="false">Guide</button>
+            </nav>
+        </div>
+    </header>
+
+    <div class="workspace">
+        <main class="stage">
+            <section class="tab-panel" id="tab-speak" role="tabpanel" aria-labelledby="tabbtn-speak">
+                <form id="generateForm" class="card">
+                    <div class="card-head">
+                        <h2><label for="text">Your script</label></h2>
+                        <button type="button" id="loadTextBtn" class="mini-btn" title="Load text from a .txt or .epub file" data-icon="file">Load .txt / .epub</button>
+                        <input type="file" id="textFile" accept=".txt,.epub,text/plain,application/epub+zip" hidden>
+                    </div>
+                    <textarea
+                        id="text"
+                        name="text"
+                        placeholder="Pour your words in here… any length — we've got a sweet tooth for long reads"
+                        required
+                    ></textarea>
+                    <div id="enhanceRow" class="enhance-row" hidden>
+                        <button type="button" id="enhanceBtn" class="mini-btn" title="Let a local language model write Drama 3 directions into your script. Your words are never changed." data-icon="sparkles">Add direction tags</button>
+                        <button type="button" id="enhanceUndo" class="mini-btn" hidden data-icon="undo">Undo</button>
+                        <button type="button" id="enhancerDownload" class="mini-btn" hidden data-icon="download">Download tag model</button>
+                        <button type="button" id="enhancerUnload" class="mini-btn" hidden title="Take the tag model out of VRAM now. It loads again the next time you add tags." data-icon="power">Unload tag model</button>
+                        <span id="enhanceState" class="enhance-state" aria-live="polite"></span>
+                    </div>
+                    <details id="enhanceNotes" class="enhance-notes fold" hidden>
+                        <summary data-icon="edit">Tagging notes <span id="enhanceNotesFlag" class="enhance-notes-flag"></span></summary>
+                        <p class="adv-hint">Tell the tag model how to direct this script, in plain words: who is speaking, the mood, how heavy a hand to use. It follows these when it writes tags. They never change your words, and they are remembered until you clear them.</p>
+                        <textarea id="enhanceGuidance" class="transcript-text" rows="3" maxlength="2000"
+                                  placeholder="e.g. The speaker is a bratty, theatrical young woman with a posh accent. She is smug until she loses, then throws a tantrum. Use whispers for asides."></textarea>
+                        <p class="adv-reset transcript-actions">
+                            <span class="extra-refs-hint">Add a starting point:</span>
+                            <button type="button" class="extra-ref-match" data-note="The speaker is (describe them: age, personality, accent, how they usually talk).">Who is speaking</button>
+                            <button type="button" class="extra-ref-match" data-note="Use very few tags: one direction per paragraph, and sounds or paired tags only where the text clearly calls for them.">Lighter touch</button>
+                            <button type="button" class="extra-ref-match" data-note="Be expressive: give a new direction whenever the mood shifts, and use sounds like [sigh] or [laugh] wherever they fit.">More expressive</button>
+                            <button type="button" class="extra-ref-match" data-note="This is audiobook narration. Keep the narrator calm and even, and save strong directions for dialogue.">Audiobook</button>
+                            <button type="button" id="enhanceGuidanceClear" class="mini-btn">Clear</button>
+                            <span id="enhanceGuidanceCount" class="extra-refs-hint"></span>
+                        </p>
+                    </details>
+                    <div class="generate-row">
+                        <button type="submit" id="generateBtn" class="primary">Crystallize Speech</button>
+                        <button type="button" id="stopBtn" class="stop-btn" data-icon="stop" disabled>Stop</button>
+                        <span id="speaksAs" class="speaks-as" aria-live="polite"></span>
+                        <button type="button" class="link-btn" data-icon="drama" data-go="guide" data-at="deliveryPanel">How to direct the delivery</button>
+                    </div>
+                </form>
+
+                <div id="genProgress" class="gen-progress" role="status" aria-live="polite" aria-hidden="true">
+                    <div class="gen-progress-top">
+                        <span id="genFlavor" class="gen-flavor"></span>
+                        <span id="genEta" class="gen-eta"></span>
+                        <span id="genPercent" class="gen-percent">0%</span>
+                    </div>
+                    <div class="gen-track" id="genTrack">
+                        <div class="gen-reveal" id="genReveal"></div>
+                    </div>
+                    <div id="genVerify" class="gen-verify" hidden></div>
+                </div>
+                <div id="genVoiceMatch" class="gen-voice-match" hidden
+                     title="Similarity between the generated audio and the selected sample, measured by a speaker-recognition model. Most useful for comparing one run against another."></div>
+
+                <div id="progress" class="progress"></div>
+                <div id="error" class="error"></div>
+
+                <div id="audioPlayer" class="audio-player">
+                    <h2>Fresh batch</h2>
+                    <div class="audio-controls">
+                        <button type="button" class="play-pause-btn" id="playPauseBtn" title="Play/Pause">
+                            <span id="playPauseIcon" data-icon="play"></span>
+                        </button>
+                        <span class="time-display" id="timeDisplay">0:00 / 0:00</span>
+                        <div class="progress-container" id="progressContainer" tabindex="0" role="slider" aria-label="Audio progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+                            <div class="progress-bar" id="progressBar"></div>
+                        </div>
+                        <div class="volume-container">
+                            <span class="volume-icon" id="volumeIcon" data-icon="volume" title="Mute/Unmute"></span>
+                            <input type="range" class="volume-slider" id="volumeSlider" min="0" max="100" value="100" title="Volume">
+                        </div>
+                    </div>
+                    <div class="download-row">
+                        <select id="downloadFormat" title="Download format">
+                            <option value="wav">WAV</option>
+                            <option value="mp3">MP3</option>
+                        </select>
+                        <button type="button" class="download-btn" data-icon="download" id="downloadBtn" title="Download audio">
+                            <span id="downloadBtnText">Download</span>
+                        </button>
+                    </div>
+                </div>
+            </section>
+
+            <section class="tab-panel" id="tab-books" role="tabpanel" aria-labelledby="tabbtn-books" hidden>
+                <div class="card" id="booksPanel">
+                    <div class="card-head"><h2>Books and chapters</h2></div>
+                    <p class="muted">Split a book into chapters and have them narrated one after another. The queue runs in CandyEcho itself, so you can close this page.</p>
+
+                    <div class="book-actions">
+                        <button type="button" id="bookImport" class="mini-btn" data-icon="book">Import .epub / .txt</button>
+                        <input type="file" id="bookFile" accept=".txt,.epub,text/plain,application/epub+zip" hidden>
+                        <button type="button" id="bookFromText" class="mini-btn" title="Split the script on the Speak tab at its chapter headings" data-icon="cut">Make a book from my script</button>
+                    </div>
+
+                    <div id="queueBar" class="queue-bar" hidden>
+                        <div class="queue-top">
+                            <span id="queueState" class="queue-state" aria-live="polite"></span>
+                            <button type="button" id="queueToggle" class="mini-btn"></button>
+                        </div>
+                        <div id="queueTrack" class="engine-bar" hidden><div id="queueFill" class="engine-bar-fill"></div></div>
+                    </div>
+
+                    <div id="queueReport" class="queue-bar" hidden>
+                        <div class="queue-top">
+                            <span id="queueReportText" class="queue-state"></span>
+                            <button type="button" id="queueReportClose" class="mini-btn">Dismiss</button>
+                        </div>
+                        <ul id="queueReportFailed" class="adv-hint"></ul>
+                    </div>
+
+                    <details id="notifyPanel" class="fold">
+                        <summary data-icon="bell">Tell me when it's done</summary>
+                        <label class="option-toggle" id="notifyDesktopRow">
+                            <input type="checkbox" id="notifyDesktop">
+                            <span>A notification on this PC</span>
+                        </label>
+                        <div class="book-row">
+                            <input type="url" id="notifyPhone" maxlength="300" placeholder="https://ntfy.sh/your-topic" aria-label="Phone notification address">
+                            <button type="button" id="notifySave" class="mini-btn">Save</button>
+                            <button type="button" id="notifyTest" class="mini-btn">Send a test</button>
+                        </div>
+                        <p class="adv-hint">For your phone: install the free <a href="https://ntfy.sh" target="_blank" rel="noopener">ntfy</a> app, subscribe to a topic with a name nobody would guess, and enter its address here. Messages pass through that server. They say how the run went, and can include book, chapter and clip-search names and error messages. Leave it empty to keep everything on this PC.</p>
+                    </details>
+                </div>
+
+                <div id="bookBox" hidden>
+                    <div class="card">
+                        <div class="book-row">
+                            <select id="bookSelect" aria-label="Book"></select>
+                            <button type="button" id="bookDelete" class="mini-btn icon-only" title="Delete this book" data-icon="trash"></button>
+                        </div>
+                        <div class="book-row">
+                            <input type="text" id="bookTitle" aria-label="Book title" placeholder="Title" maxlength="300">
+                            <input type="text" id="bookAuthor" aria-label="Author" placeholder="Author" maxlength="300">
+                        </div>
+                        <label class="option-toggle">
+                            <input type="checkbox" id="queuePolish" checked>
+                            <span>Quality pass after each chapter <small>— listens to every part, makes new takes of the weak ones, and keeps whichever is better. What it cannot settle is marked with an ear for you to hear. The first run downloads the listening models.</small></span>
+                        </label>
+                        <p class="book-actions">
+                            <button type="button" id="queueAll" class="mini-btn queue-all" data-icon="play">Narrate remaining chapters</button>
+                            <button type="button" id="polishAll" class="mini-btn" hidden></button>
+                            <span id="queueWith" class="adv-hint"></span>
+                        </p>
+                        <div id="chapterList" class="chapter-list"></div>
+                        <p class="adv-hint">Ticked chapters are narrated. Copyright, contents and similar pages start unticked. Each finished chapter is also under Saved batches, where you can redo a single chunk.</p>
+
+                        <div id="chapterEditor" class="chapter-editor" hidden>
+                            <label for="chapterText" id="chapterEditorTitle"></label>
+                            <textarea id="chapterText" rows="14"></textarea>
+                            <p class="book-actions">
+                                <button type="button" id="chapterSave" class="mini-btn" data-icon="save">Save</button>
+                                <button type="button" id="chapterTags" class="mini-btn" title="Let the local language model write Drama 3 directions, using your tagging notes. Your words are never changed." data-icon="sparkles">Add direction tags</button>
+                                <button type="button" id="chapterSplit" class="mini-btn" title="Everything after the cursor becomes a new chapter" data-icon="cut">Split at cursor</button>
+                                <button type="button" id="chapterMerge" class="mini-btn" title="Join this chapter onto the end of the one before it" data-icon="up">Merge into previous</button>
+                                <button type="button" id="chapterClose" class="mini-btn">Close</button>
+                                <span id="chapterEditorState" class="enhance-state" aria-live="polite"></span>
+                            </p>
+                        </div>
+                    </div>
+
+                    <div class="card">
+                        <div class="card-head"><h2>Export for Storyteller</h2></div>
+                        <p class="muted">Makes an ebook of the text, without your directions, and one audiobook file with chapter markers. Import both into Storyteller together, then press <em>Create readaloud</em> there to sync them.</p>
+                        <label class="option-toggle">
+                            <input type="checkbox" id="exportAll">
+                            <span>Put unticked chapters in the ebook too <small>— to read, without audio</small></span>
+                        </label>
+                        <p class="book-actions">
+                            <button type="button" id="exportBtn" class="mini-btn queue-all" data-icon="package">Export book</button>
+                            <a id="exportEbook" class="mini-btn" hidden data-icon="download">Ebook (.epub)</a>
+                            <a id="exportAudiobook" class="mini-btn" hidden data-icon="download">Audiobook (.m4b)</a>
+                        </p>
+                        <div id="exportTrack" class="engine-bar" hidden><div id="exportFill" class="engine-bar-fill"></div></div>
+                        <p id="exportState" class="adv-hint" aria-live="polite"></p>
+                    </div>
+                </div>
+            </section>
+
+            <section class="tab-panel" id="tab-clips" role="tabpanel" aria-labelledby="tabbtn-clips" hidden>
+                <div class="card" id="clipsPanel">
+                    <div class="card-head"><h2>Find the best clips for a voice</h2></div>
+                    <p class="muted">Give it recordings of one person, from a few clips to many hours. It cuts out the clean parts, then has Drama 3 speak from each one and measures the result. It runs in the background, so you can close this page. At the end you pick the winner by ear.</p>
+                    <p class="book-actions">
+                        <button type="button" id="clipChoose" class="mini-btn" data-icon="mic">Choose recordings</button>
+                        <input type="file" id="clipFiles" multiple hidden accept="audio/*,video/*,.mkv,.m4b,.opus,.flac">
+                        <span id="clipFilesChosen" class="adv-hint"></span>
+                    </p>
+                    <div class="book-row">
+                        <input type="text" id="clipName" maxlength="80" placeholder="Name of the voice" aria-label="Name of the voice">
+                    </div>
+                    <label class="option-toggle">
+                        <input type="checkbox" id="clipThorough">
+                        <span>Thorough <small>— twice the clips and twice the takes of each. About three times as long; good overnight.</small></span>
+                    </label>
+                    <details class="fold">
+                        <summary>Lines to test with</summary>
+                        <p class="adv-hint">One per line, up to five. Sentences from your own book give the truest answer, and direction tags work. Leave empty for a narration line, a conversation and an outburst.</p>
+                        <textarea id="clipLines" rows="4" aria-label="Lines to test with"></textarea>
+                    </details>
+                    <p class="book-actions"><button type="button" id="clipStart" class="mini-btn queue-all" data-icon="search">Find the best clips</button></p>
+                </div>
+
+                <div class="card" id="clipSearchCard" hidden>
+                    <select id="clipSearches" aria-label="Earlier searches" hidden></select>
+                    <div id="clipStatus" class="queue-bar" hidden>
+                        <div class="queue-top">
+                            <span id="clipState" class="queue-state" aria-live="polite"></span>
+                            <span class="chapter-actions">
+                                <button type="button" id="clipStop" class="mini-btn" hidden data-icon="stop">Stop</button>
+                                <button type="button" id="clipResume" class="mini-btn" hidden data-icon="play">Continue</button>
+                                <button type="button" id="clipDelete" class="mini-btn icon-only" title="Delete this search and its copy of the recordings" hidden data-icon="trash"></button>
+                            </span>
+                        </div>
+                        <p id="clipSummary" class="adv-hint"></p>
+                        <div id="clipTrack" class="engine-bar" hidden><div id="clipFill" class="engine-bar-fill"></div></div>
+                    </div>
+                    <div id="clipResults"></div>
+                </div>
+            </section>
+
+            <section class="tab-panel" id="tab-batches" role="tabpanel" aria-labelledby="tabbtn-batches" hidden>
+                <div class="card" id="jobsPanel">
+                    <div class="card-head">
+                        <h2>Saved batches</h2>
+                        <button type="button" id="jobsRefresh" class="mini-btn" data-icon="redo">Refresh</button>
+                    </div>
+                    <p class="muted">Every generation is written to disk as it runs, so closing this page never throws the work away. An interrupted batch can be picked up from where it stopped.</p>
+                    <div id="jobsList" class="jobs-list">Loading…</div>
+                </div>
+            </section>
+
+            <section class="tab-panel" id="tab-guide" role="tabpanel" aria-labelledby="tabbtn-guide" hidden>
+                <article class="card guide" id="deliveryPanel">
+                    <div class="card-head"><h2>Directing the delivery</h2></div>
+                          <div id="deliveryEcho">
+                    <p class="delivery-warn"><strong>Echo has no emotion tags.</strong> Writing <code>(happy)</code> or <code>(sad)</code> does nothing — at best it is ignored, at worst the word is read aloud. Tag vocabularies like that exist in ElevenLabs, Fish Audio and Qwen3-TTS, but Echo was never trained on one. Everything below is what it <em>does</em> respond to.</p>
+
+                    <h4>Punctuation — the reliable lever</h4>
+                    <p class="muted">These come straight from Echo's own documentation.</p>
+                    <table class="delivery-table">
+                        <tr><th>You write</th><th>What happens</th></tr>
+                        <tr><td><code>,</code></td><td>A pause. This is the main way to control rhythm.</td></tr>
+                        <tr><td><code>!</code></td><td>More expressive delivery — upstream notes that punchier punctuation "may lead to increased expressiveness but also potentially lower quality on occasion".</td></tr>
+                        <tr><td><code>?</code></td><td>Question intonation.</td></tr>
+                        <tr><td><code>…</code> / <code>...</code></td><td>A longer trailing pause.</td></tr>
+                        <tr><td><code>:</code> <code>;</code> <code>—</code></td><td>Silently converted to commas before the model sees them, so they all read as plain pauses.</td></tr>
+                        <tr><td><code>[S1]</code> <code>[S2]</code></td><td>Speaker labels. <code>[S1]</code> is added automatically when absent; a second label switches speaker mid-text.</td></tr>
+                    </table>
+
+                    <h4>Non-speech events</h4>
+                    <p class="muted">Echo was trained on WhisperD transcripts, which annotate audible <em>events</em> in parentheses. These are sounds, not moods — there is no <code>(happy)</code> because nobody can transcribe a mood.</p>
+                    <p class="delivery-example"><code>She read the last line. (sighs) It had all been for nothing.</code></p>
+                    <p><strong>Documented upstream:</strong> <code>(laughs)</code> · <code>(coughs)</code> · <code>(sighs)</code></p>
+                    <p><strong>Recognized but untested</strong> — same family, no guarantee Echo learned them: <code>(chuckles)</code> <code>(giggles)</code> <code>(gasps)</code> <code>(clears throat)</code> <code>(whispers)</code> <code>(groans)</code> <code>(grunts)</code> <code>(yawns)</code> <code>(scoffs)</code> <code>(snorts)</code> <code>(sniffs)</code> <code>(sobs)</code> <code>(exhales)</code> <code>(inhales)</code></p>
+                    <p class="muted">Any of these keep their parentheses through normalization, so Echo sees them as events. Ordinary parenthetical prose like <code>(see chapter four)</code> is still flattened to commas and spoken.</p>
+                    <p class="muted"><strong>Test one before trusting it.</strong> Generate a line with the tag and listen: if you hear the word "yawns" spoken, that tag is not in the model's vocabulary. With Best-of-N on, this also shows up as a word-error spike on that chunk.</p>
+
+                    <h4>What actually carries emotion</h4>
+                    <ol class="delivery-list">
+                        <li><strong>The reference clip.</strong> By far the biggest lever. Echo attends over your whole sample, so its pacing and emotional register carry into the output. A clip of animated, warm delivery produces animated, warm delivery; a flat one produces flat.</li>
+                        <li><strong>The Expressiveness slider</strong> in advanced controls. It widens variety rather than choosing a feeling, and costs accuracy as it climbs.</li>
+                        <li><strong>Punctuation</strong>, per the table above.</li>
+                    </ol>
+                          </div>
+
+                          <div id="deliveryDrama" hidden>
+                    <p><strong>Drama 3 is directed inside the script.</strong> Write the direction the way you would say it to an actor. The <em>Add direction tags</em> button under your script can write a first pass for you.</p>
+                    <table class="delivery-table">
+                        <tr><th>You write</th><th>What happens</th></tr>
+                        <tr><td><code>[warm, unhurried]</code></td><td>A line direction, in plain words. It applies to everything after it until the next direction.</td></tr>
+                        <tr><td><code>[sigh]</code> <code>[laugh]</code> <code>[breath]</code> <code>[pause]</code></td><td>A sound or a beat at exactly that point.</td></tr>
+                        <tr><td><code>&lt;whisper&gt;come alone&lt;/whisper&gt;</code></td><td>A paired tag changes only the words inside it.</td></tr>
+                    </table>
+                    <p><strong>Paired tags:</strong> <code>&lt;whisper&gt;</code> <code>&lt;emphasis&gt;</code> <code>&lt;soft&gt;</code> <code>&lt;fast&gt;</code> <code>&lt;slow&gt;</code> <code>&lt;stress&gt;</code> <code>&lt;forceful&gt;</code></p>
+                    <p class="delivery-example"><code>[barely holding it together, forcing a smile] I'm fine. [shaky breath] Really. Go on &lt;soft&gt;without me&lt;/soft&gt;.</code></p>
+                    <p class="muted">Long text is sent a chunk at a time. CandyEcho repeats the direction still in force at the start of each chunk and closes and reopens any paired tag that spans a chunk edge, so your markup behaves as if the script were sent whole. Results still vary between takes: change the seed, or turn on Best-of-N.</p>
+                          </div>
+                </article>
+
+                <article class="card guide" id="samplePanel">
+                    <div class="card-head"><h2>What makes a good sample for <span id="sampleEngineName">Echo</span></h2></div>
+                          <div id="sampleEcho">
+                    <table class="delivery-table sample-table">
+                        <tr><th>Length</th><td><strong>5–15 seconds is the sweet spot.</strong> Echo accepts up to about five minutes, but its author says clips of ten seconds or less already work well, and people who run it report that long clips rarely sound better. Short samples are what this model wants.</td></tr>
+                        <tr><th>How many</th><td><strong>One clip per voice.</strong> Echo cannot combine clips, and it needs no transcript.</td></tr>
+                        <tr><th>Tone</th><td><strong>Consistent, and already in the delivery you want.</strong> Echo has no emotion tags, so the clip's mood, pace and energy carry into everything it reads. A clip that swings from calm to shouting gives unpredictable results. For a second mood, save a second voice.</td></tr>
+                        <tr><th>Recording</th><td>One speaker, no music, little room echo, no clipping. Background noise is cloned along with the voice.</td></tr>
+                        <tr><th>If it drifts</th><td>Raise <em>Force speaker</em> in the advanced controls a little at a time. It is the fix for "that does not sound like the clip".</td></tr>
+                    </table>
+                          </div>
+                          <div id="sampleDrama" hidden>
+                    <table class="delivery-table sample-table">
+                        <tr><th>Length</th><td><strong>10–30 seconds per clip.</strong> That is Fish Audio's own range; CandyEcho sends the first <span class="sample-seconds">30</span> seconds of each clip. Clips under ten seconds are below it, which is the likeliest reason short samples clone less closely here than in Echo.</td></tr>
+                        <tr><th>How many</th><td><strong>Two or three clips</strong> is Fish's recommendation, ideally 15–20 seconds each. With short samples, adding more of them under <em>Extra reference clips</em> is how you reach that total. Use <em>Audition these clips</em> to check that each one helps.</td></tr>
+                        <tr><th>Tone</th><td><strong>Steady inside each clip; variety, if you want it, across clips.</strong> Fish's guides disagree: one lists consistent tone and emotion as a must-have, another asks for varied intonation, a third says several samples capture more range. Read together: keep any single clip in one mood and volume, and use separate clips to cover different moods. A neutral, natural clip is fine, because direction tags supply the emotion later.</td></tr>
+                        <tr><th>Transcript</th><td><strong>Must match the audio word for word.</strong> The model learns the voice by pairing each clip with its text, so a wrong word costs more here than anywhere else. Check the automatic transcript for names and unusual words, and prefer clips that start and end on a whole sentence.</td></tr>
+                        <tr><th>Recording</th><td>One speaker, steady volume, no music or room echo, and short natural pauses (about half a second) between sentences. Quiet clips are brought up to a normal level automatically.</td></tr>
+                    </table>
+                          </div>
+                </article>
+
+                <article class="card guide" id="apiInstructions">
+                    <div class="card-head"><h2>Use CandyEcho from SillyTavern and other apps</h2></div>
+                    <p>CandyEcho exposes an <strong>OpenAI-compatible</strong> speech endpoint, so anything that speaks the OpenAI TTS API can use it as a backend.</p>
+                    <p>Base URL <code id="apiBaseUrl">http://localhost:8100</code> · Endpoint <code>POST /v1/audio/speech</code></p>
+
+                    <h4>SillyTavern</h4>
+                    <ol>
+                        <li>Open <em>Extensions → TTS</em> and set <strong>TTS Provider</strong> to <strong>OpenAI Compatible</strong> (click <em>Reload</em> if the fields don't appear).</li>
+                        <li><strong>Provider Endpoint</strong>: <code id="apiSpeechUrl">http://localhost:8100/v1/audio/speech</code></li>
+                        <li><strong>Model</strong>: <code>candyecho</code> &nbsp;·&nbsp; <strong>API Key</strong>: <code>not-needed</code></li>
+                        <li><strong>Available Voices</strong>: enter your voice names (comma-separated), then map characters to them.</li>
+                    </ol>
+
+                    <h4>Raw API</h4>
+                    <pre><code>curl -X POST <span class="u">http://localhost:8100</span>/v1/audio/speech \
+                      -H "Content-Type: application/json" \
+                      -d "{\"input\":\"Hello from CandyEcho!\",\"voice\":\"YOUR_VOICE\",\"response_format\":\"wav\"}" \
+                      --output out.wav</code></pre>
+                    <p class="muted"><code>response_format</code>: <code>wav</code> (default), <code>mp3</code>, <code>flac</code>, <code>ogg</code>. List voices at <code>GET /v1/audio/voices</code>. <code>model</code> picks the engine: <code>candyecho</code> (Echo) or <code>drama3</code>, which must be downloaded first and is started on demand. <code>speed</code> is accepted for compatibility but ignored.</p>
+                    <p class="muted">Running SillyTavern on another machine? Start CandyEcho with <code>--host 0.0.0.0</code> and use this PC's LAN IP in the URL instead of <code>localhost</code>.</p>
+                </article>
+            </section>
+        </main>
+
+        <aside class="setup" id="setup" aria-label="Engine, voice and sound">
+            <section class="card engine-section" id="engineSection">
+                <div class="card-head">
+                    <h2><label for="engineSelect">Engine</label></h2>
                     <span id="engineBadge" class="engine-badge" aria-live="polite"></span>
-                    <button type="button" id="engineRefresh" class="mini-btn" title="Check the engines' status again">↻ Check status</button>
+                    <button type="button" id="engineRefresh" class="mini-btn icon-only" data-icon="redo" title="Check the engines' status again"></button>
                 </div>
                 <select id="engineSelect" aria-label="Speech engine">
                     <option value="echo">Echo-TTS — built in</option>
@@ -37,7 +394,7 @@
                 <div id="engineCard" class="engine-card" hidden>
                     <p id="engineBlurb" class="engine-blurb"></p>
                     <div class="engine-step">
-                        <span class="engine-step-name">1 · Model files</span>
+                        <span class="engine-step-name">Model files</span>
                         <span id="engineModelState" class="engine-step-state"></span>
                         <button type="button" id="engineDownloadBtn" class="mini-btn" hidden>Download</button>
                     </div>
@@ -45,7 +402,7 @@
                         <div id="engineBarFill" class="engine-bar-fill"></div>
                     </div>
                     <div class="engine-step">
-                        <span class="engine-step-name">2 · Engine</span>
+                        <span class="engine-step-name">Server</span>
                         <span id="engineServerState" class="engine-step-state"></span>
                         <button type="button" id="engineStartBtn" class="mini-btn" hidden>Start</button>
                         <button type="button" id="engineStopBtn" class="mini-btn" hidden>Stop</button>
@@ -57,542 +414,226 @@
                     <pre id="engineError" class="engine-error" hidden></pre>
                     <p id="engineLicense" class="adv-hint"></p>
                 </div>
-            </div>
+            </section>
 
-            <div class="text-label-row">
-                <label for="text">Text to Generate:</label>
-                <button type="button" id="loadTextBtn" class="mini-btn" title="Load text from a .txt or .epub file">📄 Load .txt / .epub</button>
-                <input type="file" id="textFile" accept=".txt,.epub,text/plain,application/epub+zip" hidden>
-            </div>
-            <textarea
-                id="text"
-                name="text"
-                placeholder="Pour your words in here… any length — we've got a sweet tooth for long reads 🍬"
-                required
-            ></textarea>
-            <div id="enhanceRow" class="enhance-row" hidden>
-                <button type="button" id="enhanceBtn" class="mini-btn" title="Let a local language model write Drama 3 directions into your script. Your words are never changed.">✨ Add direction tags</button>
-                <button type="button" id="enhanceUndo" class="mini-btn" hidden>↩ Undo</button>
-                <button type="button" id="enhancerDownload" class="mini-btn" hidden>⬇ Download tag model</button>
-                <button type="button" id="enhancerUnload" class="mini-btn" hidden title="Take the tag model out of VRAM now. It loads again the next time you add tags.">⏏ Unload tag model</button>
-                <span id="enhanceState" class="enhance-state" aria-live="polite"></span>
-            </div>
-            <details id="enhanceNotes" class="enhance-notes" hidden>
-                <summary>📝 Tagging notes <span id="enhanceNotesFlag" class="enhance-notes-flag"></span></summary>
-                <p class="adv-hint">Tell the tag model how to direct this script, in plain words: who is speaking, the mood, how heavy a hand to use. It follows these when it writes tags. They never change your words, and they are remembered until you clear them.</p>
-                <textarea id="enhanceGuidance" class="transcript-text" rows="3" maxlength="2000"
-                          placeholder="e.g. The speaker is a bratty, theatrical young woman with a posh accent. She is smug until she loses, then throws a tantrum. Use whispers for asides."></textarea>
-                <p class="adv-reset transcript-actions">
-                    <span class="extra-refs-hint">Add a starting point:</span>
-                    <button type="button" class="extra-ref-match" data-note="The speaker is (describe them: age, personality, accent, how they usually talk).">Who is speaking</button>
-                    <button type="button" class="extra-ref-match" data-note="Use very few tags: one direction per paragraph, and sounds or paired tags only where the text clearly calls for them.">Lighter touch</button>
-                    <button type="button" class="extra-ref-match" data-note="Be expressive: give a new direction whenever the mood shifts, and use sounds like [sigh] or [laugh] wherever they fit.">More expressive</button>
-                    <button type="button" class="extra-ref-match" data-note="This is audiobook narration. Keep the narrator calm and even, and save strong directions for dialogue.">Audiobook</button>
-                    <button type="button" id="enhanceGuidanceClear" class="mini-btn">Clear</button>
-                    <span id="enhanceGuidanceCount" class="extra-refs-hint"></span>
-                </p>
-            </details>
-
-            <div class="voice-label-row">
-                <label>Voice:</label>
-                <span class="selected-voice" id="selectedVoiceBadge" aria-live="polite">
-                    <span class="selected-voice-none">none selected</span>
-                </span>
-            </div>
-
-            <div class="voice-section">
-                <div class="voice-section-title">🍬 Sweet Treats <small>favorites</small></div>
-                <div id="favoriteList" class="voice-list" role="listbox" aria-label="Favorite voices">
-                    <div class="voice-empty">Unwrapping voices…</div>
+            <section class="card" id="voiceCard">
+                <div class="card-head">
+                    <h2>Voice</h2>
+                    <span class="selected-voice" id="selectedVoiceBadge" aria-live="polite">
+                        <span class="selected-voice-none">none selected</span>
+                    </span>
                 </div>
-            </div>
 
-            <div class="voice-section">
-                <div class="voice-section-title">Unwrapped Candy <small>everything else</small></div>
-                <div class="voice-picker" id="otherPicker">
-                    <select id="otherVoices" aria-label="Other voices">
-                        <option value="">Unwrapping voices…</option>
-                    </select>
-                    <button type="button" id="otherPreview" class="voice-btn" title="Preview selected voice" disabled>▶</button>
-                    <button type="button" id="otherRename" class="voice-btn" title="Rename selected voice" disabled>✎</button>
-                    <button type="button" id="otherFavorite" class="voice-btn" title="Add to Sweet Treats" disabled>☆</button>
-                    <button type="button" id="otherDelete" class="voice-btn" title="Delete selected voice" disabled>🗑</button>
-                </div>
-            </div>
-
-            <div id="transcriptBox" class="transcript-box" hidden>
-                <label for="voiceTranscript">
-                    Reference transcript
-                    <small>— the exact words spoken in the first <span id="transcriptSeconds">30</span> seconds of this voice. This engine needs it to clone the voice.</small>
-                </label>
-                <textarea id="voiceTranscript" class="transcript-text" rows="2"
-                          placeholder="Leave empty to have it transcribed automatically the first time you generate."></textarea>
-                <p class="adv-reset transcript-actions">
-                    <button type="button" id="transcriptAuto" class="mini-btn">🎙 Transcribe automatically</button>
-                    <button type="button" id="transcriptSave" class="mini-btn">Save</button>
-                    <span id="transcriptState" class="enhance-state" aria-live="polite"></span>
-                </p>
-                <div id="extraRefsBox" class="extra-refs" hidden>
-                    <label>
-                        Extra reference clips
-                        <small>— other recordings of the <em>same speaker</em>. Drama 3 clones from all of them together, which usually improves the match. Each is transcribed automatically on first use.</small>
-                    </label>
-                    <div id="extraRefsList" class="extra-refs-chips" aria-label="Selected extra clips"></div>
-                    <div class="extra-refs-add">
-                        <input type="search" id="extraRefsSearch" class="extra-refs-search" autocomplete="off"
-                               placeholder="Type to find a clip to add…" aria-label="Find a clip to add">
-                        <button type="button" id="extraRefsClear" class="mini-btn" hidden>Remove all</button>
+                <div class="voice-section">
+                    <div class="voice-section-title">Sweet Treats <small>favorites</small></div>
+                    <div id="favoriteList" class="voice-list" role="listbox" aria-label="Favorite voices">
+                        <div class="voice-empty">Unwrapping voices…</div>
                     </div>
-                    <div id="extraRefsMatches" class="extra-refs-matches" hidden></div>
-                    <p id="extraRefsNote" class="adv-hint"></p>
-                    <p class="adv-reset transcript-actions">
-                        <button type="button" id="auditionBtn" class="mini-btn" title="Generate the same line from each clip and from combinations, and measure which sounds most like the speaker.">🎧 Audition these clips</button>
-                        <button type="button" id="auditionClear" class="mini-btn" hidden title="Remove the audition results. They are also cleared when you start a generation.">✕ Clear results</button>
-                        <span id="auditionState" class="enhance-state" aria-live="polite"></span>
-                    </p>
-                    <div id="auditionResults" class="audition-results" hidden></div>
                 </div>
-            </div>
 
-            <details id="samplePanel" class="api-instructions sample-guide">
-                <summary>🎙 What makes a good sample for <span id="sampleEngineName">Echo</span></summary>
-                <div class="api-body">
-                  <div id="sampleEcho">
-                    <table class="delivery-table sample-table">
-                        <tr><th>Length</th><td><strong>5–15 seconds is the sweet spot.</strong> Echo accepts up to about five minutes, but its author says clips of ten seconds or less already work well, and people who run it report that long clips rarely sound better. Short samples are what this model wants.</td></tr>
-                        <tr><th>How many</th><td><strong>One clip per voice.</strong> Echo cannot combine clips, and it needs no transcript.</td></tr>
-                        <tr><th>Tone</th><td><strong>Consistent, and already in the delivery you want.</strong> Echo has no emotion tags, so the clip's mood, pace and energy carry into everything it reads. A clip that swings from calm to shouting gives unpredictable results. For a second mood, save a second voice.</td></tr>
-                        <tr><th>Recording</th><td>One speaker, no music, little room echo, no clipping. Background noise is cloned along with the voice.</td></tr>
-                        <tr><th>If it drifts</th><td>Raise <em>Force speaker</em> in the advanced controls a little at a time. It is the fix for "that does not sound like the clip".</td></tr>
-                    </table>
-                  </div>
-                  <div id="sampleDrama" hidden>
-                    <table class="delivery-table sample-table">
-                        <tr><th>Length</th><td><strong>10–30 seconds per clip.</strong> That is Fish Audio's own range; CandyEcho sends the first <span class="sample-seconds">30</span> seconds of each clip. Clips under ten seconds are below it, which is the likeliest reason short samples clone less closely here than in Echo.</td></tr>
-                        <tr><th>How many</th><td><strong>Two or three clips</strong> is Fish's recommendation, ideally 15–20 seconds each. With short samples, adding more of them under <em>Extra reference clips</em> is how you reach that total. Use <em>🎧 Audition</em> to check that each one helps.</td></tr>
-                        <tr><th>Tone</th><td><strong>Steady inside each clip; variety, if you want it, across clips.</strong> Fish's guides disagree: one lists consistent tone and emotion as a must-have, another asks for varied intonation, a third says several samples capture more range. Read together: keep any single clip in one mood and volume, and use separate clips to cover different moods. A neutral, natural clip is fine, because direction tags supply the emotion later.</td></tr>
-                        <tr><th>Transcript</th><td><strong>Must match the audio word for word.</strong> The model learns the voice by pairing each clip with its text, so a wrong word costs more here than anywhere else. Check the automatic transcript for names and unusual words, and prefer clips that start and end on a whole sentence.</td></tr>
-                        <tr><th>Recording</th><td>One speaker, steady volume, no music or room echo, and short natural pauses (about half a second) between sentences. Quiet clips are brought up to a normal level automatically.</td></tr>
-                    </table>
-                  </div>
-                </div>
-            </details>
-
-            <audio id="voicePreview" preload="none"></audio>
-
-            <div id="voiceDrop" class="voice-drop" tabindex="0" role="button"
-                 aria-label="Add a voice: click to browse or drop a .wav file here">
-                <input type="file" id="voiceFile" accept=".wav,audio/wav,audio/x-wav" hidden>
-                <span id="voiceDropText" class="voice-drop-text">Drop a <strong>.wav</strong> here or click to add a new flavor to the jar</span>
-            </div>
-
-            <label class="option-toggle">
-                <input type="checkbox" id="normalizeVolume">
-                <span>Normalize volume <small>— even out voices that come out too quiet or loud</small></span>
-            </label>
-
-            <label class="option-toggle">
-                <input type="checkbox" id="cleanAudio">
-                <span>Reduce noise &amp; artifacts <small>— softens hiss, rumble &amp; low-level echo tails</small></span>
-            </label>
-
-            <details id="cleaningPanel" class="advanced">
-                <summary>📖 Textbook cleaning</summary>
-                <div class="advanced-body">
-                    <label class="option-toggle clean-master">
-                        <input type="checkbox" id="cleanEnabled" checked>
-                        <span>Clean the text before speaking <small>— strip page headers, stamps &amp; footnote markers, and rejoin sentences broken across pages</small></span>
-                    </label>
-
-                    <label class="adv-row" for="cleanPreset">
-                        <span class="adv-name">Preset</span>
-                        <select id="cleanPreset" class="clean-preset">
-                            <option value="textbook">Textbook — everything</option>
-                            <option value="light">Light — safe rules only</option>
-                            <option value="off">Off — change nothing</option>
+                <div class="voice-section">
+                    <div class="voice-section-title">Unwrapped Candy <small>everything else</small></div>
+                    <div class="voice-picker" id="otherPicker">
+                        <select id="otherVoices" aria-label="Other voices">
+                            <option value="">Unwrapping voices…</option>
                         </select>
-                        <span class="adv-spacer"></span>
-                    </label>
-
-                    <div id="cleanRules" class="clean-rules">
-                        <p class="adv-hint">Loading rules…</p>
+                        <button type="button" id="otherPreview" class="voice-btn" data-icon="play" title="Preview selected voice" disabled></button>
+                        <button type="button" id="otherRename" class="voice-btn" data-icon="edit" title="Rename selected voice" disabled></button>
+                        <button type="button" id="otherFavorite" class="voice-btn" data-icon="star" title="Add to Sweet Treats" disabled></button>
+                        <button type="button" id="otherDelete" class="voice-btn" data-icon="trash" title="Delete selected voice" disabled></button>
                     </div>
+                </div>
 
-                    <label class="clean-dict-label" for="cleanDict">
-                        Pronunciation dictionary
-                        <small>— one <code>word = replacement</code> per line, for jargon and names</small>
+                <audio id="voicePreview" preload="none"></audio>
+
+                <div id="voiceDrop" class="voice-drop" data-icon="upload" tabindex="0" role="button"
+                     aria-label="Add a voice: click to browse or drop a .wav file here">
+                    <input type="file" id="voiceFile" accept=".wav,audio/wav,audio/x-wav" hidden>
+                    <span id="voiceDropText" class="voice-drop-text">Drop a <strong>.wav</strong> here, or click, to add a flavor to the jar</span>
+                </div>
+
+                <div id="transcriptBox" class="transcript-box" hidden>
+                    <label for="voiceTranscript">
+                        Reference transcript
+                        <small>— the exact words spoken in the first <span id="transcriptSeconds">30</span> seconds of this voice. This engine needs it to clone the voice.</small>
                     </label>
-                    <textarea id="cleanDict" class="clean-dict" rows="3"
-                              placeholder="GDP = G D P&#10;Keynesian = Kayn zian"></textarea>
-
-                    <p class="adv-reset">
-                        <button type="button" id="cleanPreview" class="mini-btn">🔍 Preview cleaning</button>
-                        <button type="button" id="cleanApply" class="mini-btn" hidden>Apply to text box</button>
+                    <textarea id="voiceTranscript" class="transcript-text" rows="2"
+                              placeholder="Leave empty to have it transcribed automatically the first time you generate."></textarea>
+                    <p class="adv-reset transcript-actions">
+                        <button type="button" id="transcriptAuto" class="mini-btn" data-icon="mic">Transcribe automatically</button>
+                        <button type="button" id="transcriptSave" class="mini-btn">Save</button>
+                        <span id="transcriptState" class="enhance-state" aria-live="polite"></span>
                     </p>
-
-                    <div id="cleanReport" class="clean-report" hidden></div>
-                    <p class="adv-hint">These are heuristics — preview before a long book to check nothing real was eaten. Cleaning is applied automatically when you generate.</p>
-                </div>
-            </details>
-
-            <details id="advancedPanel" class="advanced">
-                <summary>⚙️ Advanced generation controls</summary>
-                <div class="advanced-body">
-                    <div class="adv-verify">
-                        <label class="option-toggle">
-                            <input type="checkbox" id="advVerify">
-                            <span>🎧 Best-of-N takes <small>— generate several takes of each chunk and keep the one that actually says the text. Much slower, and the first run downloads several GB of ASR models.</small></span>
+                    <div id="extraRefsBox" class="extra-refs" hidden>
+                        <label>
+                            Extra reference clips
+                            <small>— other recordings of the <em>same speaker</em>. Drama 3 clones from all of them together, which usually improves the match. Each is transcribed automatically on first use.</small>
                         </label>
-                        <label class="adv-row" for="advCandidates">
-                            <span class="adv-name">Takes per chunk</span>
-                            <input type="range" id="advCandidates" min="1" max="8" step="1" value="3">
-                            <output id="advCandidatesVal">3</output>
-                        </label>
-                    <p class="adv-note" id="advTakesNoteEcho"><b>Fewer</b> — faster and less VRAM. <b>More</b> — better odds one take is clean. All takes share a single pass, so this costs memory far more than time.</p>
-                    <p class="adv-note" id="advTakesNoteRemote" hidden><b>Fewer</b> — faster. <b>More</b> — better odds one take is clean. With this engine every take is a separate request, so three takes take three times as long.</p>
-                        <label class="adv-row" for="advRounds">
-                            <span class="adv-name">Retry rounds <small>if still poor</small></span>
-                            <input type="range" id="advRounds" min="1" max="5" step="1" value="2">
-                            <output id="advRoundsVal">2</output>
-                        </label>
-                    <p class="adv-note"><b>Fewer</b> — steadier pace. <b>More</b> — a bad chunk gets extra attempts. Only fires when a chunk still scores poorly, so most chunks never use it.</p>
-                        <label class="option-toggle">
-                            <input type="checkbox" id="advVerifyVoice">
-                            <span>🎙 Favour voice match <small>— among the takes that say the text correctly, keep the one that sounds most like your reference voice, instead of the most accurate one. A take with wrong words is never picked for its voice.</small></span>
-                        </label>
-                        <div id="verifyModels" class="verify-models">Checking verification models…</div>
-                        <p class="adv-hint">The winning take also seeds the next chunk, so a caught error doesn't carry forward. Lets you raise expressiveness without losing words.</p>
-                    </div>
-
-                    <div id="advEchoOnly">
-                    <label class="adv-row" for="advSteps">
-                        <span class="adv-name">Quality <small>steps</small></span>
-                        <input type="range" id="advSteps" min="8" max="64" step="1" value="40">
-                        <output id="advStepsVal">40</output>
-                    </label>
-                    <p class="adv-note"><b>Fewer</b> — faster, with rougher artefacts. <b>More</b> — smoother, and linearly slower: 80 steps really is twice the wait. Upstream recommends 40 and gains above it are small.</p>
-                    <label class="adv-row" for="advCfgText">
-                        <span class="adv-name">Text guidance</span>
-                        <input type="range" id="advCfgText" min="1" max="8" step="0.5" value="3">
-                        <output id="advCfgTextVal">3.0</output>
-                    </label>
-                    <p class="adv-note"><b>Lower</b> — looser and more natural, but misreads and skips more words. <b>Higher</b> — crisper articulation that sticks to the text; too high sounds clipped and over-enunciated. Upstream uses 3.0.</p>
-                    <label class="adv-row" for="advCfgSpeaker">
-                        <span class="adv-name">Voice guidance</span>
-                        <input type="range" id="advCfgSpeaker" min="1" max="15" step="0.5" value="8">
-                        <output id="advCfgSpeakerVal">8.0</output>
-                    </label>
-                    <p class="adv-note"><b>Lower</b> — freer delivery that may wander from your reference voice. <b>Higher</b> — hugs the reference; too high goes strained and artefacty. Upstream uses 8.0, so this is already firm.</p>
-                    <label class="adv-row" for="advTruncation">
-                        <span class="adv-name">Expressiveness <small>truncation</small></span>
-                        <input type="range" id="advTruncation" min="0.5" max="1.5" step="0.05" value="1">
-                        <output id="advTruncationVal">1.00</output>
-                    </label>
-                    <p class="adv-note"><b>Below 1.0</b> — steadier and safer, but flatter and more monotone. <b>Above 1.0</b> — livelier and more varied, and drops or invents more words. Not a temperature: Echo's solver is deterministic, so this scales the starting noise. This is the dial Best-of-N lets you push.</p>
-                    <label class="adv-row" for="advSpeakerForce">
-                        <span class="adv-name">Force speaker <small>KV scale</small></span>
-                        <input type="range" id="advSpeakerForce" min="1" max="3" step="0.1" value="1">
-                        <output id="advSpeakerForceVal">off</output>
-                    </label>
-                    <p class="adv-note"><b>Off (1.0)</b> — no forcing, the normal case. <b>Higher</b> — drags a drifting voice back toward the reference, at the cost of flattening delivery. Upstream: use the lowest value that produces the right speaker; 1.1 or 1.3 is often enough.</p>
-                    </div>
-
-                    <div id="advDrama" hidden>
-                        <label class="adv-row" for="advTemperature">
-                            <span class="adv-name">Temperature</span>
-                            <input type="range" id="advTemperature" min="0.1" max="1" step="0.05" value="0.7">
-                            <output id="advTemperatureVal">0.70</output>
-                        </label>
-                        <p class="adv-note"><b>Lower</b> — steadier and more predictable. <b>Higher</b> — more varied, livelier takes that go wrong more often. Fish's default is 0.7.</p>
-                        <label class="adv-row" for="advTopP">
-                            <span class="adv-name">Top-p</span>
-                            <input type="range" id="advTopP" min="0.1" max="1" step="0.05" value="0.7">
-                            <output id="advTopPVal">0.70</output>
-                        </label>
-                        <p class="adv-note"><b>Lower</b> — keeps to the safest choices. <b>Higher</b> — allows rarer ones, for more colour and more risk. Fish's default is 0.7.</p>
-                        <label class="adv-row" for="advTopK">
-                            <span class="adv-name">Top-k</span>
-                            <input type="range" id="advTopK" min="5" max="100" step="5" value="30">
-                            <output id="advTopKVal">30</output>
-                        </label>
-                        <p class="adv-note"><b>Lower</b> — only the few likeliest sounds are considered: stable, flatter. <b>Higher</b> — a wider pool, livelier and riskier. Fish's default is 30.</p>
-                    </div>
-
-                    <label class="adv-row" for="advSeed">
-                        <span class="adv-name">Seed</span>
-                        <input type="number" id="advSeed" min="0" step="1" placeholder="random" inputmode="numeric">
-                        <span class="adv-spacer"></span>
-                    </label>
-                    <p class="adv-seed-line"><button type="button" id="advSeedLast" class="adv-seed-last" hidden></button></p>
-                    <p class="adv-note"><b>Blank</b> — a fresh flavour each run. <b>Fixed</b> — reproduces a run exactly, as long as the take count matches too (a batch of 3 draws different noise than a batch of 1).</p>
-                    <p class="adv-reset"><button type="button" id="advReset" class="mini-btn">Reset to defaults</button></p>
-                </div>
-            </details>
-
-            <div class="button-row">
-                <button type="submit" id="generateBtn">Crystallize Speech</button>
-                <button type="button" id="stopBtn" class="stop-btn" disabled>Stop</button>
-            </div>
-        </form>
-
-        <div id="genProgress" class="gen-progress" role="status" aria-live="polite" aria-hidden="true">
-            <div class="gen-progress-top">
-                <span id="genFlavor" class="gen-flavor"></span>
-                <span id="genEta" class="gen-eta"></span>
-                <span id="genPercent" class="gen-percent">0%</span>
-            </div>
-            <div class="gen-track" id="genTrack">
-                <div class="gen-reveal" id="genReveal"></div>
-            </div>
-            <div id="genVerify" class="gen-verify" hidden></div>
-        </div>
-        <div id="genVoiceMatch" class="gen-voice-match" hidden
-             title="Similarity between the generated audio and the selected sample, measured by a speaker-recognition model. Most useful for comparing one run against another."></div>
-
-        <div id="progress" class="progress"></div>
-        <div id="error" class="error"></div>
-
-        <div id="audioPlayer" class="audio-player">
-            <label>Generated Audio:</label>
-            <div class="audio-controls">
-                <button type="button" class="play-pause-btn" id="playPauseBtn" title="Play/Pause">
-                    <span id="playPauseIcon" data-state="play">▶</span>
-                </button>
-                <span class="time-display" id="timeDisplay">0:00 / 0:00</span>
-                <div class="progress-container" id="progressContainer" tabindex="0" role="slider" aria-label="Audio progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
-                    <div class="progress-bar" id="progressBar"></div>
-                </div>
-                <div class="volume-container">
-                    <span class="volume-icon" id="volumeIcon" title="Mute/Unmute">🔊</span>
-                    <input type="range" class="volume-slider" id="volumeSlider" min="0" max="100" value="100" title="Volume">
-                </div>
-            </div>
-            <div class="download-row">
-                <select id="downloadFormat" title="Download format">
-                    <option value="wav">WAV</option>
-                    <option value="mp3">MP3</option>
-                </select>
-                <button type="button" class="download-btn" id="downloadBtn" title="Download audio">
-                    <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M12 16l-5-5h3V4h4v7h3l-5 5zm-7 2h14v2H5v-2z"/></svg>
-                    <span id="downloadBtnText">Download</span>
-                </button>
-            </div>
-        </div>
-
-        <details id="deliveryPanel" class="api-instructions">
-            <summary>🎭 Directing delivery</summary>
-            <div class="api-body">
-              <div id="deliveryEcho">
-                <p class="delivery-warn"><strong>Echo has no emotion tags.</strong> Writing <code>(happy)</code> or <code>(sad)</code> does nothing — at best it is ignored, at worst the word is read aloud. Tag vocabularies like that exist in ElevenLabs, Fish Audio and Qwen3-TTS, but Echo was never trained on one. Everything below is what it <em>does</em> respond to.</p>
-
-                <h4>Punctuation — the reliable lever</h4>
-                <p class="muted">These come straight from Echo's own documentation.</p>
-                <table class="delivery-table">
-                    <tr><th>You write</th><th>What happens</th></tr>
-                    <tr><td><code>,</code></td><td>A pause. This is the main way to control rhythm.</td></tr>
-                    <tr><td><code>!</code></td><td>More expressive delivery — upstream notes that punchier punctuation "may lead to increased expressiveness but also potentially lower quality on occasion".</td></tr>
-                    <tr><td><code>?</code></td><td>Question intonation.</td></tr>
-                    <tr><td><code>…</code> / <code>...</code></td><td>A longer trailing pause.</td></tr>
-                    <tr><td><code>:</code> <code>;</code> <code>—</code></td><td>Silently converted to commas before the model sees them, so they all read as plain pauses.</td></tr>
-                    <tr><td><code>[S1]</code> <code>[S2]</code></td><td>Speaker labels. <code>[S1]</code> is added automatically when absent; a second label switches speaker mid-text.</td></tr>
-                </table>
-
-                <h4>Non-speech events</h4>
-                <p class="muted">Echo was trained on WhisperD transcripts, which annotate audible <em>events</em> in parentheses. These are sounds, not moods — there is no <code>(happy)</code> because nobody can transcribe a mood.</p>
-                <p class="delivery-example"><code>She read the last line. (sighs) It had all been for nothing.</code></p>
-                <p><strong>Documented upstream:</strong> <code>(laughs)</code> · <code>(coughs)</code> · <code>(sighs)</code></p>
-                <p><strong>Recognized but untested</strong> — same family, no guarantee Echo learned them: <code>(chuckles)</code> <code>(giggles)</code> <code>(gasps)</code> <code>(clears throat)</code> <code>(whispers)</code> <code>(groans)</code> <code>(grunts)</code> <code>(yawns)</code> <code>(scoffs)</code> <code>(snorts)</code> <code>(sniffs)</code> <code>(sobs)</code> <code>(exhales)</code> <code>(inhales)</code></p>
-                <p class="muted">Any of these keep their parentheses through normalization, so Echo sees them as events. Ordinary parenthetical prose like <code>(see chapter four)</code> is still flattened to commas and spoken.</p>
-                <p class="muted"><strong>Test one before trusting it.</strong> Generate a line with the tag and listen: if you hear the word "yawns" spoken, that tag is not in the model's vocabulary. With Best-of-N on, this also shows up as a word-error spike on that chunk.</p>
-
-                <h4>What actually carries emotion</h4>
-                <ol class="delivery-list">
-                    <li><strong>The reference clip.</strong> By far the biggest lever. Echo attends over your whole sample, so its pacing and emotional register carry into the output. A clip of animated, warm delivery produces animated, warm delivery; a flat one produces flat.</li>
-                    <li><strong>The Expressiveness slider</strong> in advanced controls. It widens variety rather than choosing a feeling, and costs accuracy as it climbs.</li>
-                    <li><strong>Punctuation</strong>, per the table above.</li>
-                </ol>
-              </div>
-
-              <div id="deliveryDrama" hidden>
-                <p><strong>Drama 3 is directed inside the script.</strong> Write the direction the way you would say it to an actor. The <em>✨ Add direction tags</em> button under the text box can write a first pass for you.</p>
-                <table class="delivery-table">
-                    <tr><th>You write</th><th>What happens</th></tr>
-                    <tr><td><code>[warm, unhurried]</code></td><td>A line direction, in plain words. It applies to everything after it until the next direction.</td></tr>
-                    <tr><td><code>[sigh]</code> <code>[laugh]</code> <code>[breath]</code> <code>[pause]</code></td><td>A sound or a beat at exactly that point.</td></tr>
-                    <tr><td><code>&lt;whisper&gt;come alone&lt;/whisper&gt;</code></td><td>A paired tag changes only the words inside it.</td></tr>
-                </table>
-                <p><strong>Paired tags:</strong> <code>&lt;whisper&gt;</code> <code>&lt;emphasis&gt;</code> <code>&lt;soft&gt;</code> <code>&lt;fast&gt;</code> <code>&lt;slow&gt;</code> <code>&lt;stress&gt;</code> <code>&lt;forceful&gt;</code></p>
-                <p class="delivery-example"><code>[barely holding it together, forcing a smile] I'm fine. [shaky breath] Really. Go on &lt;soft&gt;without me&lt;/soft&gt;.</code></p>
-                <p class="muted">Long text is sent a chunk at a time. CandyEcho repeats the direction still in force at the start of each chunk and closes and reopens any paired tag that spans a chunk edge, so your markup behaves as if the script were sent whole. Results still vary between takes: change the seed, or turn on Best-of-N.</p>
-              </div>
-
-            </div>
-        </details>
-
-        <details id="clipsPanel" class="api-instructions">
-            <summary>🔎 Find the best clips for a voice</summary>
-            <div class="api-body">
-                <p class="muted">Give it recordings of one person, from a few clips to many hours. It cuts out the clean parts, then has Drama 3 speak from each one and measures the result. It runs in the background, so you can close this tab. At the end you pick the winner by ear.</p>
-                <p class="book-actions">
-                    <button type="button" id="clipChoose" class="mini-btn">🎙 Choose recordings</button>
-                    <input type="file" id="clipFiles" multiple hidden accept="audio/*,video/*,.mkv,.m4b,.opus,.flac">
-                    <span id="clipFilesChosen" class="adv-hint"></span>
-                </p>
-                <div class="book-row">
-                    <input type="text" id="clipName" maxlength="80" placeholder="Name of the voice" aria-label="Name of the voice">
-                </div>
-                <label class="option-toggle">
-                    <input type="checkbox" id="clipThorough">
-                    <span>Thorough <small>— twice the clips and twice the takes of each. About three times as long; good overnight.</small></span>
-                </label>
-                <details class="clip-lines">
-                    <summary>Lines to test with</summary>
-                    <p class="adv-hint">One per line, up to five. Sentences from your own book give the truest answer, and direction tags work. Leave empty for a narration line, a conversation and an outburst.</p>
-                    <textarea id="clipLines" rows="4" aria-label="Lines to test with"></textarea>
-                </details>
-                <p class="book-actions"><button type="button" id="clipStart" class="mini-btn queue-all">🔎 Find the best clips</button></p>
-
-                <select id="clipSearches" aria-label="Earlier searches" hidden></select>
-                <div id="clipStatus" class="queue-bar" hidden>
-                    <div class="queue-top">
-                        <span id="clipState" class="queue-state" aria-live="polite"></span>
-                        <span class="chapter-actions">
-                            <button type="button" id="clipStop" class="mini-btn" hidden>⏹ Stop</button>
-                            <button type="button" id="clipResume" class="mini-btn" hidden>▶ Continue</button>
-                            <button type="button" id="clipDelete" class="mini-btn" title="Delete this search and its copy of the recordings" hidden>🗑</button>
-                        </span>
-                    </div>
-                    <p id="clipSummary" class="adv-hint"></p>
-                    <div id="clipTrack" class="engine-bar" hidden><div id="clipFill" class="engine-bar-fill"></div></div>
-                </div>
-                <div id="clipResults"></div>
-            </div>
-        </details>
-
-        <details id="booksPanel" class="api-instructions">
-            <summary>📚 Books &amp; chapters <span id="queueBadge" class="jobs-count"></span></summary>
-            <div class="api-body">
-                <p class="muted">Split a book into chapters and have them narrated one after another. The queue runs in CandyEcho itself, so you can close this tab.</p>
-
-                <div class="book-actions">
-                    <button type="button" id="bookImport" class="mini-btn">📖 Import .epub / .txt</button>
-                    <input type="file" id="bookFile" accept=".txt,.epub,text/plain,application/epub+zip" hidden>
-                    <button type="button" id="bookFromText" class="mini-btn" title="Split the text box above at its chapter headings">✂ Make a book from the text box</button>
-                </div>
-
-                <div id="queueBar" class="queue-bar" hidden>
-                    <div class="queue-top">
-                        <span id="queueState" class="queue-state" aria-live="polite"></span>
-                        <button type="button" id="queueToggle" class="mini-btn"></button>
-                    </div>
-                    <div id="queueTrack" class="engine-bar" hidden><div id="queueFill" class="engine-bar-fill"></div></div>
-                </div>
-
-                <div id="queueReport" class="queue-bar" hidden>
-                    <div class="queue-top">
-                        <span id="queueReportText" class="queue-state"></span>
-                        <button type="button" id="queueReportClose" class="mini-btn">Dismiss</button>
-                    </div>
-                    <ul id="queueReportFailed" class="adv-hint"></ul>
-                </div>
-
-                <details id="notifyPanel" class="clip-lines">
-                    <summary>🔔 Tell me when it's done</summary>
-                    <label class="option-toggle" id="notifyDesktopRow">
-                        <input type="checkbox" id="notifyDesktop">
-                        <span>A notification on this PC</span>
-                    </label>
-                    <div class="book-row">
-                        <input type="url" id="notifyPhone" maxlength="300" placeholder="https://ntfy.sh/your-topic" aria-label="Phone notification address">
-                        <button type="button" id="notifySave" class="mini-btn">Save</button>
-                        <button type="button" id="notifyTest" class="mini-btn">Send a test</button>
-                    </div>
-                    <p class="adv-hint">For your phone: install the free <a href="https://ntfy.sh" target="_blank" rel="noopener">ntfy</a> app, subscribe to a topic with a name nobody would guess, and enter its address here. Messages pass through that server. They say how the run went, and can include book, chapter and clip-search names and error messages. Leave it empty to keep everything on this PC.</p>
-                </details>
-
-                <div id="bookBox" hidden>
-                    <div class="book-row">
-                        <select id="bookSelect" aria-label="Book"></select>
-                        <button type="button" id="bookDelete" class="mini-btn" title="Delete this book">🗑</button>
-                    </div>
-                    <div class="book-row">
-                        <input type="text" id="bookTitle" aria-label="Book title" placeholder="Title" maxlength="300">
-                        <input type="text" id="bookAuthor" aria-label="Author" placeholder="Author" maxlength="300">
-                    </div>
-                    <div id="chapterList" class="chapter-list"></div>
-                    <p class="adv-hint">Ticked chapters are narrated. Copyright, contents and similar pages start unticked. Each finished chapter is also a saved batch below, where you can redo a single chunk.</p>
-                    <label class="option-toggle">
-                        <input type="checkbox" id="queuePolish" checked>
-                        <span>✨ Quality pass after each chapter <small>— listens to every part, makes new takes of the weak ones, and keeps whichever is better. What it cannot settle is marked 👂 for you to hear. The first run downloads the listening models.</small></span>
-                    </label>
-                    <p class="book-actions">
-                        <button type="button" id="queueAll" class="mini-btn queue-all">▶ Narrate remaining chapters</button>
-                        <button type="button" id="polishAll" class="mini-btn" hidden></button>
-                        <span id="queueWith" class="adv-hint"></span>
-                    </p>
-
-                    <div id="chapterEditor" class="chapter-editor" hidden>
-                        <label for="chapterText" id="chapterEditorTitle"></label>
-                        <textarea id="chapterText" rows="14"></textarea>
-                        <p class="book-actions">
-                            <button type="button" id="chapterSave" class="mini-btn">💾 Save</button>
-                            <button type="button" id="chapterTags" class="mini-btn" title="Let the local language model write Drama 3 directions, using your tagging notes. Your words are never changed.">✨ Add direction tags</button>
-                            <button type="button" id="chapterSplit" class="mini-btn" title="Everything after the cursor becomes a new chapter">✂ Split at cursor</button>
-                            <button type="button" id="chapterMerge" class="mini-btn" title="Join this chapter onto the end of the one before it">⬆ Merge into previous</button>
-                            <button type="button" id="chapterClose" class="mini-btn">Close</button>
-                            <span id="chapterEditorState" class="enhance-state" aria-live="polite"></span>
+                        <div id="extraRefsList" class="extra-refs-chips" aria-label="Selected extra clips"></div>
+                        <div class="extra-refs-add">
+                            <input type="search" id="extraRefsSearch" class="extra-refs-search" autocomplete="off"
+                                   placeholder="Type to find a clip to add…" aria-label="Find a clip to add">
+                            <button type="button" id="extraRefsClear" class="mini-btn" hidden>Remove all</button>
+                        </div>
+                        <div id="extraRefsMatches" class="extra-refs-matches" hidden></div>
+                        <p id="extraRefsNote" class="adv-hint"></p>
+                        <p class="adv-reset transcript-actions">
+                            <button type="button" id="auditionBtn" class="mini-btn" title="Generate the same line from each clip and from combinations, and measure which sounds most like the speaker." data-icon="headphones">Audition these clips</button>
+                            <button type="button" id="auditionClear" class="mini-btn" hidden title="Remove the audition results. They are also cleared when you start a generation." data-icon="close">Clear results</button>
+                            <span id="auditionState" class="enhance-state" aria-live="polite"></span>
                         </p>
+                        <div id="auditionResults" class="audition-results" hidden></div>
                     </div>
-
-                    <h4>Export for Storyteller</h4>
-                    <p class="muted">Makes an ebook of the text, without your directions, and one audiobook file with chapter markers. Import both into Storyteller together, then press <em>Create readaloud</em> there to sync them.</p>
-                    <label class="option-toggle">
-                        <input type="checkbox" id="exportAll">
-                        <span>Put unticked chapters in the ebook too <small>— to read, without audio</small></span>
-                    </label>
-                    <p class="book-actions">
-                        <button type="button" id="exportBtn" class="mini-btn queue-all">📦 Export book</button>
-                        <a id="exportEbook" class="mini-btn" hidden>⬇ Ebook (.epub)</a>
-                        <a id="exportAudiobook" class="mini-btn" hidden>⬇ Audiobook (.m4b)</a>
-                    </p>
-                    <div id="exportTrack" class="engine-bar" hidden><div id="exportFill" class="engine-bar-fill"></div></div>
-                    <p id="exportState" class="adv-hint" aria-live="polite"></p>
                 </div>
-            </div>
-        </details>
+                <button type="button" class="link-btn" data-icon="help" data-go="guide" data-at="samplePanel">What makes a good sample?</button>
+            </section>
 
-        <details id="jobsPanel" class="api-instructions">
-            <summary>🗄️ Saved batches <span id="jobsCount" class="jobs-count"></span></summary>
-            <div class="api-body">
-                <p class="muted">Every generation is written to disk as it runs, so closing this tab no longer throws the work away. An interrupted batch can be picked up from where it stopped.</p>
-                <div id="jobsList" class="jobs-list">Loading…</div>
-                <p class="adv-reset"><button type="button" id="jobsRefresh" class="mini-btn">Refresh</button></p>
-            </div>
-        </details>
+            <section class="card" id="soundCard">
+                <div class="card-head"><h2>Text and sound</h2></div>
+                <label class="option-toggle">
+                    <input type="checkbox" id="normalizeVolume">
+                    <span>Normalize volume <small>— even out voices that come out too quiet or loud</small></span>
+                </label>
 
-        <details id="apiInstructions" class="api-instructions">
-            <summary>🔌 Use CandyEcho as a TTS backend (SillyTavern &amp; other apps)</summary>
-            <div class="api-body">
-                <p>CandyEcho exposes an <strong>OpenAI-compatible</strong> speech endpoint, so anything that speaks the OpenAI TTS API can use it as a backend.</p>
-                <p>Base URL <code id="apiBaseUrl">http://localhost:8100</code> · Endpoint <code>POST /v1/audio/speech</code></p>
+                <label class="option-toggle">
+                    <input type="checkbox" id="cleanAudio">
+                    <span>Reduce noise &amp; artifacts <small>— softens hiss, rumble &amp; low-level echo tails</small></span>
+                </label>
 
-                <h4>SillyTavern</h4>
-                <ol>
-                    <li>Open <em>Extensions → TTS</em> and set <strong>TTS Provider</strong> to <strong>OpenAI Compatible</strong> (click <em>Reload</em> if the fields don't appear).</li>
-                    <li><strong>Provider Endpoint</strong>: <code id="apiSpeechUrl">http://localhost:8100/v1/audio/speech</code></li>
-                    <li><strong>Model</strong>: <code>candyecho</code> &nbsp;·&nbsp; <strong>API Key</strong>: <code>not-needed</code></li>
-                    <li><strong>Available Voices</strong>: enter your voice names from the list above (comma-separated), then map characters to them.</li>
-                </ol>
+                <details id="cleaningPanel" class="advanced">
+                    <summary>Textbook cleaning</summary>
+                    <div class="advanced-body">
+                        <label class="option-toggle clean-master">
+                            <input type="checkbox" id="cleanEnabled" checked>
+                            <span>Clean the text before speaking <small>— strip page headers, stamps &amp; footnote markers, and rejoin sentences broken across pages</small></span>
+                        </label>
 
-                <h4>Raw API</h4>
-                <pre><code>curl -X POST <span class="u">http://localhost:8100</span>/v1/audio/speech \
-  -H "Content-Type: application/json" \
-  -d "{\"input\":\"Hello from CandyEcho!\",\"voice\":\"YOUR_VOICE\",\"response_format\":\"wav\"}" \
-  --output out.wav</code></pre>
-                <p class="muted"><code>response_format</code>: <code>wav</code> (default), <code>mp3</code>, <code>flac</code>, <code>ogg</code>. List voices at <code>GET /v1/audio/voices</code>. <code>model</code> picks the engine: <code>candyecho</code> (Echo) or <code>drama3</code>, which must be downloaded first and is started on demand. <code>speed</code> is accepted for compatibility but ignored.</p>
-                <p class="muted">Running SillyTavern on another machine? Start CandyEcho with <code>--host 0.0.0.0</code> and use this PC's LAN IP in the URL instead of <code>localhost</code>.</p>
-            </div>
-        </details>
+                        <label class="adv-row" for="cleanPreset">
+                            <span class="adv-name">Preset</span>
+                            <select id="cleanPreset" class="clean-preset">
+                                <option value="textbook">Textbook — everything</option>
+                                <option value="light">Light — safe rules only</option>
+                                <option value="off">Off — change nothing</option>
+                            </select>
+                            <span class="adv-spacer"></span>
+                        </label>
+
+                        <div id="cleanRules" class="clean-rules">
+                            <p class="adv-hint">Loading rules…</p>
+                        </div>
+
+                        <label class="clean-dict-label" for="cleanDict">
+                            Pronunciation dictionary
+                            <small>— one <code>word = replacement</code> per line, for jargon and names</small>
+                        </label>
+                        <textarea id="cleanDict" class="clean-dict" rows="3"
+                                  placeholder="GDP = G D P&#10;Keynesian = Kayn zian"></textarea>
+
+                        <p class="adv-reset">
+                            <button type="button" id="cleanPreview" class="mini-btn" data-icon="search">Preview cleaning</button>
+                            <button type="button" id="cleanApply" class="mini-btn" hidden>Apply to my script</button>
+                        </p>
+
+                        <div id="cleanReport" class="clean-report" hidden></div>
+                        <p class="adv-hint">These are heuristics — preview before a long book to check nothing real was eaten. Cleaning is applied automatically when you generate.</p>
+                    </div>
+                </details>
+
+                <details id="advancedPanel" class="advanced">
+                    <summary>Advanced generation controls</summary>
+                    <div class="advanced-body">
+                        <div class="adv-verify">
+                            <label class="option-toggle">
+                                <input type="checkbox" id="advVerify">
+                                <span>Best-of-N takes <small>— generate several takes of each chunk and keep the one that actually says the text. Much slower, and the first run downloads several GB of ASR models.</small></span>
+                            </label>
+                            <label class="adv-row" for="advCandidates">
+                                <span class="adv-name">Takes per chunk</span>
+                                <input type="range" id="advCandidates" min="1" max="8" step="1" value="3">
+                                <output id="advCandidatesVal">3</output>
+                            </label>
+                        <p class="adv-note" id="advTakesNoteEcho"><b>Fewer</b> — faster and less VRAM. <b>More</b> — better odds one take is clean. All takes share a single pass, so this costs memory far more than time.</p>
+                        <p class="adv-note" id="advTakesNoteRemote" hidden><b>Fewer</b> — faster. <b>More</b> — better odds one take is clean. With this engine every take is a separate request, so three takes take three times as long.</p>
+                            <label class="adv-row" for="advRounds">
+                                <span class="adv-name">Retry rounds <small>if still poor</small></span>
+                                <input type="range" id="advRounds" min="1" max="5" step="1" value="2">
+                                <output id="advRoundsVal">2</output>
+                            </label>
+                        <p class="adv-note"><b>Fewer</b> — steadier pace. <b>More</b> — a bad chunk gets extra attempts. Only fires when a chunk still scores poorly, so most chunks never use it.</p>
+                            <label class="option-toggle">
+                                <input type="checkbox" id="advVerifyVoice">
+                                <span>Favour voice match <small>— among the takes that say the text correctly, keep the one that sounds most like your reference voice, instead of the most accurate one. A take with wrong words is never picked for its voice.</small></span>
+                            </label>
+                            <div id="verifyModels" class="verify-models">Checking verification models…</div>
+                            <p class="adv-hint">The winning take also seeds the next chunk, so a caught error doesn't carry forward. Lets you raise expressiveness without losing words.</p>
+                        </div>
+
+                        <div id="advEchoOnly">
+                        <label class="adv-row" for="advSteps">
+                            <span class="adv-name">Quality <small>steps</small></span>
+                            <input type="range" id="advSteps" min="8" max="64" step="1" value="40">
+                            <output id="advStepsVal">40</output>
+                        </label>
+                        <p class="adv-note"><b>Fewer</b> — faster, with rougher artefacts. <b>More</b> — smoother, and linearly slower: 80 steps really is twice the wait. Upstream recommends 40 and gains above it are small.</p>
+                        <label class="adv-row" for="advCfgText">
+                            <span class="adv-name">Text guidance</span>
+                            <input type="range" id="advCfgText" min="1" max="8" step="0.5" value="3">
+                            <output id="advCfgTextVal">3.0</output>
+                        </label>
+                        <p class="adv-note"><b>Lower</b> — looser and more natural, but misreads and skips more words. <b>Higher</b> — crisper articulation that sticks to the text; too high sounds clipped and over-enunciated. Upstream uses 3.0.</p>
+                        <label class="adv-row" for="advCfgSpeaker">
+                            <span class="adv-name">Voice guidance</span>
+                            <input type="range" id="advCfgSpeaker" min="1" max="15" step="0.5" value="8">
+                            <output id="advCfgSpeakerVal">8.0</output>
+                        </label>
+                        <p class="adv-note"><b>Lower</b> — freer delivery that may wander from your reference voice. <b>Higher</b> — hugs the reference; too high goes strained and artefacty. Upstream uses 8.0, so this is already firm.</p>
+                        <label class="adv-row" for="advTruncation">
+                            <span class="adv-name">Expressiveness <small>truncation</small></span>
+                            <input type="range" id="advTruncation" min="0.5" max="1.5" step="0.05" value="1">
+                            <output id="advTruncationVal">1.00</output>
+                        </label>
+                        <p class="adv-note"><b>Below 1.0</b> — steadier and safer, but flatter and more monotone. <b>Above 1.0</b> — livelier and more varied, and drops or invents more words. Not a temperature: Echo's solver is deterministic, so this scales the starting noise. This is the dial Best-of-N lets you push.</p>
+                        <label class="adv-row" for="advSpeakerForce">
+                            <span class="adv-name">Force speaker <small>KV scale</small></span>
+                            <input type="range" id="advSpeakerForce" min="1" max="3" step="0.1" value="1">
+                            <output id="advSpeakerForceVal">off</output>
+                        </label>
+                        <p class="adv-note"><b>Off (1.0)</b> — no forcing, the normal case. <b>Higher</b> — drags a drifting voice back toward the reference, at the cost of flattening delivery. Upstream: use the lowest value that produces the right speaker; 1.1 or 1.3 is often enough.</p>
+                        </div>
+
+                        <div id="advDrama" hidden>
+                            <label class="adv-row" for="advTemperature">
+                                <span class="adv-name">Temperature</span>
+                                <input type="range" id="advTemperature" min="0.1" max="1" step="0.05" value="0.7">
+                                <output id="advTemperatureVal">0.70</output>
+                            </label>
+                            <p class="adv-note"><b>Lower</b> — steadier and more predictable. <b>Higher</b> — more varied, livelier takes that go wrong more often. Fish's default is 0.7.</p>
+                            <label class="adv-row" for="advTopP">
+                                <span class="adv-name">Top-p</span>
+                                <input type="range" id="advTopP" min="0.1" max="1" step="0.05" value="0.7">
+                                <output id="advTopPVal">0.70</output>
+                            </label>
+                            <p class="adv-note"><b>Lower</b> — keeps to the safest choices. <b>Higher</b> — allows rarer ones, for more colour and more risk. Fish's default is 0.7.</p>
+                            <label class="adv-row" for="advTopK">
+                                <span class="adv-name">Top-k</span>
+                                <input type="range" id="advTopK" min="5" max="100" step="5" value="30">
+                                <output id="advTopKVal">30</output>
+                            </label>
+                            <p class="adv-note"><b>Lower</b> — only the few likeliest sounds are considered: stable, flatter. <b>Higher</b> — a wider pool, livelier and riskier. Fish's default is 30.</p>
+                        </div>
+
+                        <label class="adv-row" for="advSeed">
+                            <span class="adv-name">Seed</span>
+                            <input type="number" id="advSeed" min="0" step="1" placeholder="random" inputmode="numeric">
+                            <span class="adv-spacer"></span>
+                        </label>
+                        <p class="adv-seed-line"><button type="button" id="advSeedLast" class="adv-seed-last" hidden></button></p>
+                        <p class="adv-note"><b>Blank</b> — a fresh flavour each run. <b>Fixed</b> — reproduces a run exactly, as long as the take count matches too (a batch of 3 draws different noise than a batch of 1).</p>
+                        <p class="adv-reset"><button type="button" id="advReset" class="mini-btn">Reset to defaults</button></p>
+                    </div>
+                </details>
+            </section>
+        </aside>
     </div>
 
     <script src="/static/lamejs.min.js"></script>

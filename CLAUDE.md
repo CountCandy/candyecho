@@ -101,7 +101,19 @@ src/longecho/
 
 static/js/                      # Plain scripts sharing one global scope, no build step.
                                 # index.html loads core.js first and main.js last.
+static/style.css, icons.css     # The look: themes as variables, icons as CSS masks
+static/fonts/                   # Bundled fonts and their licences
 ```
+
+## The Page
+
+- **Tabs hold the work, the side column holds the settings** every tab uses (engine,
+  voice, sound). `showTab(name)` switches and fires `candy:tab`.
+- **Colours only through the variables** at the top of `style.css`, defined for all
+  three themes. Text needs a contrast of at least 4.5 on every surface in each.
+- **Icons are `data-icon` names from `icons.css`**, set with `setIcon` in scripts.
+  No emoji: Windows draws several as dark smudges.
+- **Nothing on the page loads from the internet**, fonts included.
 
 ## Optional Engines
 

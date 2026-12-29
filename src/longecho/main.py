@@ -270,8 +270,20 @@ async def lifespan(app: FastAPI):
             logger.warning(f"Could not stop the {engine.label} server: {e}")
 
 
+# Browsers may keep a file, but must ask whether it changed. Without this they guess,
+# and after an update mix the new page with old scripts and styles.
+ASK_FIRST = {"Cache-Control": "no-cache"}
+
+
+class PageFiles(StaticFiles):
+    def file_response(self, *args, **kwargs) -> Response:
+        response = super().file_response(*args, **kwargs)
+        response.headers.update(ASK_FIRST)
+        return response
+
+
 app = FastAPI(title="CandyEcho", lifespan=lifespan)
-app.mount("/static", StaticFiles(directory="static"), name="static")
+app.mount("/static", PageFiles(directory="static"), name="static")
 for module in (
     voices, text, engines, audition, clip_finder, generate, jobs, books, notifications, openai_api
 ):
@@ -281,7 +293,7 @@ for module in (
 @app.get("/")
 async def root():
     """Serve the main page"""
-    return FileResponse("static/index.html")
+    return FileResponse("static/index.html", headers=ASK_FIRST)
 
 
 @app.get("/favicon.ico")
