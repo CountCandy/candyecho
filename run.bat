@@ -32,7 +32,9 @@ start "" /min powershell -NoProfile -WindowStyle Hidden -Command "for($i=0;$i -l
 
 REM Serving the web UI at / and the OpenAI-compatible endpoint at
 REM /v1/audio/speech from the same process, so both come up at once.
-uv run uvicorn longecho.main:app --host 127.0.0.1 --port 8100
+REM "python -m" rather than plain "uvicorn": uvicorn.exe stores the full path of
+REM this folder, so it breaks when the folder is moved or renamed.
+uv run python -m uvicorn longecho.main:app --host 127.0.0.1 --port 8100
 
 echo.
 echo CandyEcho has stopped.
