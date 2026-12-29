@@ -2,7 +2,7 @@
 
 Most preferences live in the browser. These cannot: which engines to start as
 soon as CandyEcho launches, and where a model's weights live if not under the
-default ``models/`` folder. They are kept in ``candyecho-settings.json`` beside
+default ``models/`` folder. Nor can an API key. They are kept in ``candyecho-settings.json`` beside
 the project (git-ignored), written atomically, and tolerate a missing or
 damaged file by falling back to defaults.
 
@@ -71,6 +71,24 @@ class Settings:
     def set_notifications(self, desktop: bool, phone: str) -> None:
         with self._lock:
             self._data["notifications"] = {"desktop": desktop, "phone": phone}
+            self._write()
+
+    # -- the language model that edits scripts --------------------------------
+
+    @property
+    def llm(self) -> dict[str, Any]:
+        """``url``, ``model``, ``api_key`` (all may be empty) and ``part_chars`` (0: default)."""
+        value = self._data.get("llm")
+        value = value if isinstance(value, dict) else {}
+        size = value.get("part_chars")
+        return {
+            **{name: str(value.get(name) or "") for name in ("url", "model", "api_key")},
+            "part_chars": size if isinstance(size, int) and size > 0 else 0,
+        }
+
+    def set_llm(self, **values: Any) -> None:
+        with self._lock:
+            self._data["llm"] = values
             self._write()
 
     # -- where a model's weights live ----------------------------------------

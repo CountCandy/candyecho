@@ -15,6 +15,7 @@
     };
 
     const engineBadge = $('engineBadge');
+    const nowEngine = $('nowEngine');
     const engineCard = $('engineCard');
     const engineBlurb = $('engineBlurb');
     const engineModelState = $('engineModelState');
@@ -161,13 +162,24 @@
 
     // ---- rendering --------------------------------------------------------
 
+    // Beside the picker, and in the header where every tab can see it.
     function setBadge(text, kind) {
-        engineBadge.textContent = text;
-        engineBadge.dataset.kind = kind || '';
+        const name = engineSelect.selectedOptions[0].textContent.split(' — ')[0];
+        for (const [badge, label] of [[engineBadge, text], [nowEngine, `${name}: ${text}`]]) {
+            badge.textContent = label;
+            badge.dataset.kind = kind || '';
+        }
     }
+
+    nowEngine.addEventListener('click', () => {
+        $('setup').scrollTop = 0;
+        $('engineSection').scrollIntoView({ block: 'nearest' });
+        engineSelect.focus();
+    });
 
     function render() {
         engineSelect.value = selected;
+        document.dispatchEvent(new CustomEvent('candy:engine'));
         const e = current();
         const remote = isRemote() && e;
 
@@ -190,7 +202,8 @@
         if (sampleName) sampleName.textContent = selected === 'drama3' ? 'Drama 3' : 'Echo';
 
         if (!remote) {
-            setBadge('ready', 'ready');
+            const unloaded = engines.echo && engines.echo.loaded === false;
+            setBadge(unloaded ? 'loads when you generate' : 'ready', unloaded ? 'idle' : 'ready');
             return;
         }
 
@@ -203,7 +216,7 @@
         engineDownloadBtn.hidden = true;
         engineDownloadBtn.disabled = false;
         if (model.state === 'ready') {
-            engineModelState.textContent = `✓ downloaded (${gb(model.bytes_total)})`;
+            engineModelState.textContent = `downloaded (${gb(model.bytes_total)})`;
         } else if (model.state === 'downloading') {
             const pct = model.bytes_total ? Math.floor((model.bytes_done / model.bytes_total) * 100) : 0;
             engineModelState.textContent = model.bytes_total
@@ -232,7 +245,7 @@
             const took = server.managed && server.last_load_seconds
                 ? ` · took ${server.last_load_seconds}s to load` : '';
             engineServerState.textContent = server.managed
-                ? `✓ running${took}` : '✓ running (started outside CandyEcho)';
+                ? `running${took}` : 'running (started outside CandyEcho)';
             engineStopBtn.hidden = !server.managed;
         } else if (server.state === 'starting') {
             engineServerState.textContent = `loading the model… ${server.seconds_starting || 0}s`;
@@ -257,7 +270,7 @@
         link.textContent = 'Model page';
         engineLicense.append(link, ` · Stored in ${model.path}`);
 
-        if (server.state === 'ready') setBadge('ready', 'ready');
+        if (server.state === 'ready') setBadge('running', 'ready');
         else if (server.state === 'starting') setBadge('loading…', 'busy');
         else if (model.state === 'downloading') setBadge('downloading…', 'busy');
         else if (model.state === 'ready') setBadge('starts when you generate', 'idle');
@@ -391,7 +404,7 @@
             const remove = document.createElement('button');
             remove.type = 'button';
             remove.className = 'extra-ref-remove';
-            remove.textContent = '✕';
+            setIcon(remove, 'close');
             remove.title = 'Remove ' + name;
             remove.setAttribute('aria-label', 'Remove ' + name);
             remove.addEventListener('click', () => {
@@ -467,17 +480,17 @@
 
         const play = document.createElement('button');
         play.type = 'button';
-        play.className = 'mini-btn';
-        play.textContent = '▶';
+        play.className = 'mini-btn icon-only';
+        setIcon(play, 'play');
         play.title = 'Play the best take of this trial';
         const player = new Audio(`data:audio/wav;base64,${trial.audio}`);
         auditionPlayers.push(player);
-        player.addEventListener('ended', () => { play.textContent = '▶'; });
+        player.addEventListener('ended', () => { setIcon(play, 'play'); });
         play.addEventListener('click', () => {
-            if (!player.paused) { player.pause(); play.textContent = '▶'; return; }
+            if (!player.paused) { player.pause(); setIcon(play, 'play'); return; }
             player.currentTime = 0;
             player.play().catch(() => {});
-            play.textContent = '⏸';
+            setIcon(play, 'pause');
         });
 
         const use = document.createElement('button');
@@ -610,8 +623,8 @@
         } else {
             enhancerDownload.hidden = false;
             enhancerDownload.textContent = m.state === 'missing'
-                ? `⬇ Download tag model (about ${Math.round(m.approx_gb)} GB)`
-                : '⬇ Resume tag model download';
+                ? `Download tag model (about ${Math.round(m.approx_gb)} GB)`
+                : 'Resume tag model download';
             enhanceState.textContent = m.error || 'Needs a one-time download.';
         }
     }

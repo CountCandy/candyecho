@@ -343,3 +343,87 @@ def test_cleaning_spares_the_chapter_heading(text, title, spoken):
     engine = Mock(supports_tags=True)
     engine.chunk_limits.return_value = (450, 700)
     assert prepare_chunks(text, CleaningOptions(), "moderate", engine, title=title) == [spoken]
+
+
+# --- one file per chapter --------------------------------------------------
+
+def txt(*names_and_texts):
+    return [("files", (name, text.encode(), "text/plain")) for name, text in names_and_texts]
+
+
+@pytest.mark.parametrize("names", [
+    ["Chapter 1.txt", "Chapter 2.txt", "Chapter 10.txt"],
+    ["Prologue.txt", "Chapter One.txt", "Chapter Two.txt", "Chapter Ten.txt", "Epilogue.txt"],
+    ["01 - Zebra.txt", "02 - Apple.txt", "11 - Epilogue.txt"],
+    ["ch_1_the_road.txt", "ch_2_the_river.txt", "ch_12_home.txt"],
+    ["Part II.txt", "Part IX.txt"],
+])
+def test_files_are_put_in_reading_order(names):
+    from longecho.chapters import file_order
+
+    assert sorted(reversed(names), key=file_order) == names
+
+
+@pytest.mark.parametrize("name,text,title", [
+    ("03.txt", "It rained.", "Chapter 3"),
+    ("03 - the_long_road.txt", "It rained.", "The long road"),
+    ("1984.txt", "Chapter 1\n\nIt was cold.", "Chapter 1"),
+    ("a.txt", "Chapter Two: The Storm\n\nIt rained.", "Chapter Two: The Storm"),
+    ("b.txt", "Chapter 3\n\nThe River\n\nIt rained all day and all night.", "Chapter 3: The River"),
+    ("c.txt", "# Rain\n\nIt rained.", "Rain"),
+])
+def test_a_file_names_its_chapter(name, text, title):
+    from longecho.chapters import chapter_from_file
+
+    chapter = chapter_from_file(name, text)
+    assert chapter.title == title and chapter.narrate and "#" not in chapter.text
+
+
+def test_files_become_a_book_and_can_be_added_to_one(http):
+    book = http.post("/books/import-chapters", data={"title": "Tale"}, files=txt(
+        ("Chapter 10.txt", "The last."), ("Chapter 2.txt", "Chapter 9 is mentioned here.\n\nChapter 5\n\nStill one file."),
+        ("copyright.txt", "All rights reserved."), ("Chapter 1.txt", "The first."),
+    )).json()
+    assert book["title"] == "Tale"
+    assert [c["title"] for c in book["chapters"]] == ["copyright".capitalize(), "Chapter 1", "Chapter 2", "Chapter 10"]
+    assert [c["narrate"] for c in book["chapters"]] == [False, True, True, True]
+
+    url = f"/books/{book['id']}/chapters"
+    after = http.post(url, files=txt(("Chapter 11.txt", "One more."))).json()
+    assert [c["title"] for c in after["chapters"]][-2:] == ["Chapter 10", "Chapter 11"]
+    assert [c["id"] for c in after["chapters"]][:4] == [c["id"] for c in book["chapters"]]
+
+    # One bad file and nothing is added, with the file named.
+    for bad in (("x.epub", "zip"), ("blank.txt", "  \n"), ("nothing.txt", "")):
+        resp = http.post(url, files=txt(("Chapter 12.txt", "Fine."), bad))
+        assert resp.status_code in (400, 422) and bad[0] in resp.json()["detail"]
+    assert len(http.get(f"/books/{book['id']}").json()["chapters"]) == 5
+
+
+def test_chapters_can_be_moved_removed_and_downloaded(http):
+    book = new_book(http)
+    ids = [c["id"] for c in book["chapters"]]
+    url = f"/books/{book['id']}/chapters"
+
+    def order(resp):
+        return [ids.index(c["id"]) for c in resp.json()["chapters"]]
+
+    assert order(http.post(f"{url}/{ids[2]}/move", json={"by": -1})) == [0, 2, 1]
+    assert order(http.post(f"{url}/{ids[0]}/move", json={"by": -1})) == [0, 2, 1]      # already first
+    assert order(http.post(f"{url}/{ids[0]}/move", json={"by": 9})) == [2, 1, 0]
+    http.patch(f"{url}/{ids[1]}", json={"title": "Wer? / Où"})
+    resp = http.get(f"{url}/{ids[1]}/text")
+    assert "02%20-%20Wer%20O%C3%B9.txt" in resp.headers["content-disposition"]
+    assert resp.content.decode("utf-8").startswith("Chapter 2")
+    assert order(http.delete(f"{url}/{ids[2]}")) == [1, 0]
+    http.delete(f"{url}/{ids[1]}")
+    assert http.delete(f"{url}/{ids[0]}").status_code == 409
+
+
+def test_a_chapter_says_how_fast_it_was_made(http):
+    book = new_book(http)
+    enqueue(http, book, chapter_ids=[book["chapters"][0]["id"]])
+    wait_until(lambda: idle(http))
+    first, second = http.get(f"/books/{book['id']}").json()["chapters"][:2]
+    assert first["made_chars"] > 0 and first["made_seconds"] >= 0
+    assert second["made_chars"] == 0

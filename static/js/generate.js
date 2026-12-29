@@ -36,7 +36,7 @@ form.addEventListener('submit', async (e) => {
 });
 
 // How to speak a text, from everything set on the page. Shared with the chapter
-// queue, so a chapter sounds the way the same text would from the box above.
+// queue, so a chapter sounds the way the same text would on the Speak tab.
 function readGenerationSettings() {
     const engines = window.CandyEngines;
     return {
@@ -48,6 +48,19 @@ function readGenerationSettings() {
         ...(engines ? engines.payload() : {}),
     };
 }
+
+// "mina with Fish Audio Drama 3", or null while no voice is chosen.
+function describeSpeaker() {
+    const picked = document.getElementById('engineSelect').selectedOptions[0];
+    return selectedVoice ? `${selectedVoice} with ${picked.textContent.split(' — ')[0]}` : null;
+}
+
+function showSpeaker() {
+    const speaker = describeSpeaker();
+    document.getElementById('speaksAs').textContent = speaker ? `Speaks as ${speaker}` : 'Pick a voice first';
+}
+document.addEventListener('candy:voice', showSpeaker);
+document.addEventListener('candy:engine', showSpeaker);
 
 // Runs a generation stream and plays it back. `payload` is the POST body for a
 // fresh generation, or null to resume an existing job (which carries its own
@@ -80,6 +93,9 @@ async function runGenerationStream(url, payload) {
     gainNode.gain.value = volumeSlider.value / 100;
 
     isStreaming = true;
+
+    // Resuming a batch starts here from another tab.
+    showTab('speak');
 
     // Clear UI messages
     progressDiv.classList.remove('visible');
@@ -145,7 +161,7 @@ async function runGenerationStream(url, payload) {
                 } else if (data.type === 'complete') {
                     currentGenerationId = null;
                     isStreaming = false;
-                    finishGenProgress('Fresh batch ready — unwrap it below! 🍬');
+                    finishGenProgress('Fresh batch ready — unwrap it below!');
                     reportVoiceMatch(data.voice_match);
                     generateBtn.disabled = false;
                     stopBtn.disabled = true;
@@ -190,7 +206,7 @@ function stopGeneration() {
         currentGenerationId = null;
         isStreaming = false;
         hideGenProgress();
-        showProgress('Batch paused — your half-made candy is saved below 🍬');
+        showProgress('Batch paused — your half-made candy is under Saved batches');
         generateBtn.disabled = false;
         stopBtn.disabled = true;
 

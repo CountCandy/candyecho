@@ -3,7 +3,6 @@
     'use strict';
 
     const $ = (id) => document.getElementById(id);
-    const panel = $('clipsPanel');
     const list = $('clipSearches');
     const results = $('clipResults');
     const POLL_MS = 3000;
@@ -110,7 +109,7 @@
         } catch (error) {
             showToast(error.message, 'error');
         }
-        start.textContent = '🔎 Find the best clips';
+        start.textContent = 'Find the best clips';
         start.disabled = false;
     });
 
@@ -155,7 +154,9 @@
     }
 
     function render() {
+        $('clipSearchCard').hidden = !search;
         $('clipStatus').hidden = !search;
+        $('clipsBadge').textContent = search && search.state === 'running' ? 'running' : '';
         if (!search) {
             results.textContent = '';
             return;
@@ -223,14 +224,14 @@
         options.forEach((option, n) => {
             const row = element('tr', option === chosen ? 'chosen' : '');
             row.append(
-                element('td', '', `${LETTERS[n]}${option === chosen ? ' ♥' : ''}${option.score === best ? ' ★' : ''}`),
+                element('td', '', `${LETTERS[n]}${option === chosen ? ' (yours)' : ''}${option.score === best ? ' (best measured)' : ''}`),
                 element('td', '', option.clips.length === 1 ? '1 clip' : `${option.clips.length} clips together`),
                 element('td', '', `${(option.voice_match * 100).toFixed(1)}%`),
                 element('td', '', `${Math.min(100, option.word_error * 100).toFixed(1)}%`),
             );
             table.append(row);
         });
-        box.append(table, element('p', 'adv-hint', '♥ your choice · ★ best measured'));
+        box.append(table);
         box.append(saveRow(() => chosen.clips, `Save ${LETTERS[options.indexOf(chosen)]} as a voice`));
         const again = element('p', 'book-actions');
         again.append(element('span', 'muted', 'Changed your mind?'));
@@ -251,21 +252,23 @@
         name.value = search.name;
         name.maxLength = 80;
         name.setAttribute('aria-label', 'Name of the new voice');
-        row.append(name, button(`💾 ${label}`, async () => {
+        const save = button(label, async () => {
             const clips = clipIds();
             if (!clips.length) throw new Error('Tick at least one clip');
             const { voices: made } = await post(url('/save'), { name: name.value.trim(), clips });
             made.forEach(addVoice);
             if (window.CandyEngines) window.CandyEngines.useVoices(search.engine, made);
             showToast(`'${made[0]}' is saved and selected${made.length > 1 ? `, with ${made.length - 1} extra clip${made.length > 2 ? 's' : ''}` : ''}`, 'success');
-        }));
+        });
+        setIcon(save, 'save');
+        row.append(name, save);
         return row;
     }
 
     // ---- every clip -------------------------------------------------------
 
     function clipList() {
-        const box = element('details', 'clip-list');
+        const box = element('details', 'clip-list fold');
         box.append(element('summary', '', `The best ${search.clips.length} clips it cut`));
         const ticked = new Set();
         for (const clip of search.clips) {
@@ -280,7 +283,10 @@
             const facts = element('span', 'chapter-state', `${clip.seconds.toFixed(0)} s · recording ${(clip.score * 100).toFixed(0)}`
                 + (clip.solo != null ? ` · clone ${(clip.solo * 100).toFixed(1)}` : ''));
             facts.title = 'Recording: how clean the clip is, out of 100. Clone: how the engine did with it alone.';
-            row.append(tick, playButton('▶', url(`/clips/${clip.id}/audio`)), text, facts);
+            const play = playButton('', url(`/clips/${clip.id}/audio`), 'mini-btn icon-only');
+            play.title = 'Play this clip';
+            setIcon(play, 'play');
+            row.append(tick, play, text, facts);
             box.append(row);
         }
         box.append(saveRow(() => [...ticked], 'Save ticked clips as a voice'));
@@ -323,6 +329,5 @@
 
     showFiles();
     loadList()
-        .then(() => { if (search && search.state === 'running') panel.open = true; })
         .catch((error) => console.error('Could not load clip searches:', error));
 })();

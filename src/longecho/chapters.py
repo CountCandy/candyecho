@@ -13,7 +13,7 @@ from dataclasses import dataclass
 
 from .drama_markup import HIDDEN_MARKUP, strip_drama_markup
 
-__all__ = ["ChapterText", "split_chapters", "split_heading", "narrated_by_default"]
+__all__ = ["ChapterText", "chapter_from_file", "file_order", "split_chapters", "split_heading", "narrated_by_default"]
 
 _UNITS = (
     "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen"
@@ -180,6 +180,62 @@ def split_chapters(text: str, fallback_title: str = "Chapter 1") -> list[Chapter
             title = f"{title}: {extra}"
         chapters.append(ChapterText(title, content, narrated_by_default(title, content)))
     return chapters
+
+
+# ---------------------------------------------------------------------------
+# One file per chapter
+# ---------------------------------------------------------------------------
+
+_LEADING_NUMBER = re.compile(r"^\d+(?:\s*[-.):]\s*|\s+)(?=\S)")
+_BEFORE_THE_REST = re.compile(
+    r"^(cover|title|copyright|dedication|contents|foreword|preface|introduction|prologue)\b", re.IGNORECASE
+)
+_AFTER_THE_REST = re.compile(
+    r"^(epilogue|afterword|conclusion|acknowledge?ments|about|notes|index|bibliography)\b", re.IGNORECASE
+)
+
+
+def _readable(name: str) -> str:
+    """A file name, less its extension, as a title would be written."""
+    return " ".join(re.sub(r"_+", " ", re.sub(r"\.[A-Za-z0-9]{1,5}$", "", name)).split())
+
+
+def file_order(name: str) -> tuple:
+    """Sort key that puts chapter files in reading order.
+
+    Numbers count as numbers, also when written out ("Chapter Two" before "Chapter
+    Ten"). Without numbers, a prologue comes first and an epilogue last.
+    """
+    name = _readable(name)
+    if named := _NUMBERED.match(name):
+        kind, number = named["label"].split(None, 1)
+        name = f"{kind} {_number(number)} {named['a'] or named['b'] or ''}"
+    place = 0 if _BEFORE_THE_REST.match(name) else 2 if _AFTER_THE_REST.match(name) else 1
+    parts = re.split(r"(\d+)", name.lower())
+    return place, [int(p) if i % 2 else p.strip() for i, p in enumerate(parts)]
+
+
+def chapter_from_file(name: str, text: str) -> ChapterText:
+    """A whole file as one chapter, named by its own heading or else by the file."""
+    text = text.replace("\r\n", "\n").replace("\r", "\n").strip()
+    lines = text.split("\n")
+    marked = _MARKDOWN.match(lines[0].strip())
+    if marked:
+        lines[0] = marked[2]
+        text = "\n".join(lines)
+    headings = _find_headings(lines[:1])
+    if headings:
+        title = headings[0].title
+        if headings[0].bare and (extra := _subtitle(lines, headings[0])):
+            title = f"{title}: {extra}"
+    elif marked:
+        title = marked[2]
+    else:
+        title = _LEADING_NUMBER.sub("", _readable(name)) or "Chapter"
+        if title.isdigit():
+            title = f"Chapter {int(title)}"
+        title = title[0].upper() + title[1:]
+    return ChapterText(title[:300], text, narrated_by_default(title, text))
 
 
 def split_heading(text: str, title: str) -> tuple[list[str], str]:

@@ -243,3 +243,22 @@ class NotificationSettings(BaseModel):
     desktop: bool = True
     # An ntfy address such as https://ntfy.sh/your-topic. Empty for none.
     phone: str = Field("", max_length=300)
+
+
+class MoveChapterRequest(BaseModel):
+    by: int = Field(..., ge=-10_000, le=10_000)     # places later in the book; negative: earlier
+
+
+class LLMSettings(BaseModel):
+    url: str = Field("", max_length=500)            # empty: not connected
+    model: str = Field("", max_length=300)
+    # Leave out to keep the saved one.
+    api_key: str | None = Field(None, max_length=1000)
+    # How much of a chapter the model gets at a time.
+    part_chars: int = Field(6000, ge=1000, le=MAX_TEXT_CHARS)
+
+
+class EditScriptRequest(BaseModel):
+    text: str = Field(..., min_length=1, max_length=MAX_TEXT_CHARS)
+    instruction: str = Field(..., min_length=1, max_length=4000)
+    title: str = Field("", max_length=300)

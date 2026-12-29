@@ -1,9 +1,8 @@
-// Shared by every other script: page-wide elements, status messages, theme.
+// Shared by every other script: page-wide elements, status messages, tabs, colours.
 
 const textArea = document.getElementById('text');
 const progressDiv = document.getElementById('progress');
 const errorDiv = document.getElementById('error');
-const themeToggle = document.getElementById('themeToggle');
 
 const toastContainer = document.getElementById('toastContainer');
 
@@ -49,26 +48,66 @@ function apiError(data, fallback) {
     return detail || fallback;
 }
 
-// Theme handling (cycles dark \u2192 light \u2192 candy)
-const THEMES = ['dark', 'light', 'candy'];
-const THEME_ICONS = { dark: '\uD83C\uDF19', light: '\u2600\uFE0F', candy: '\uD83C\uDF6C' };
+// Sets a button's icon (see icons.css) and, if given, its text.
+function setIcon(node, icon, text) {
+    if (icon) node.dataset.icon = icon;
+    else delete node.dataset.icon;
+    if (text !== undefined) node.textContent = text;
+}
+
+// --- Tabs. The open one is kept in the address, so a reload returns to it. ---
+const tabButtons = [...document.querySelectorAll('.tab')];
+
+// Opens a tab, scrolled to the element with the id `at` if there is one.
+function showTab(name, at) {
+    if (!tabButtons.some((b) => b.dataset.tab === name)) name = 'speak';
+    for (const button of tabButtons) {
+        const on = button.dataset.tab === name;
+        button.setAttribute('aria-selected', String(on));
+        button.tabIndex = on ? 0 : -1;
+        document.getElementById(`tab-${button.dataset.tab}`).hidden = !on;
+        if (on) button.parentElement.scrollLeft = button.offsetLeft - 60;   // on a phone they overflow
+    }
+    history.replaceState(null, '', name === 'speak' ? location.pathname : `#${name}`);
+    const target = at && document.getElementById(at);
+    if (target) target.scrollIntoView({ block: 'start' });
+    document.dispatchEvent(new CustomEvent('candy:tab', { detail: { tab: name } }));
+}
+
+for (const button of tabButtons) {
+    button.addEventListener('click', () => showTab(button.dataset.tab));
+    button.addEventListener('keydown', (event) => {
+        const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
+        if (!step) return;
+        const next = tabButtons[(tabButtons.indexOf(button) + step + tabButtons.length) % tabButtons.length];
+        showTab(next.dataset.tab);
+        next.focus();
+    });
+}
+for (const link of document.querySelectorAll('[data-go]')) {
+    link.addEventListener('click', () => showTab(link.dataset.go, link.dataset.at));
+}
+
+// --- Colours. index.html applies the saved choice before the first paint. ---
+const THEMES = { turquoise: 'Turquoise', cherry: 'Black cherry', peppermint: 'Peppermint', caramel: 'Salted caramel' };
+const themePicker = document.getElementById('themePicker');
 
 function setTheme(theme) {
-    if (!THEMES.includes(theme)) theme = 'dark';
-    document.documentElement.setAttribute('data-theme', theme);
-    themeToggle.textContent = THEME_ICONS[theme];
-    themeToggle.title = `Theme: ${theme} \u2014 click to switch`;
+    document.documentElement.dataset.theme = theme;
     localStorage.setItem('theme', theme);
+    for (const swatch of themePicker.children) {
+        swatch.setAttribute('aria-pressed', String(swatch.dataset.theme === theme));
+    }
+    document.dispatchEvent(new CustomEvent('candy:theme'));
 }
 
-function toggleTheme() {
-    const current = document.documentElement.getAttribute('data-theme') || 'dark';
-    const next = THEMES[(THEMES.indexOf(current) + 1) % THEMES.length];
-    setTheme(next);
+for (const [theme, name] of Object.entries(THEMES)) {
+    const swatch = document.createElement('button');
+    swatch.type = 'button';
+    swatch.className = 'theme-swatch';
+    swatch.dataset.theme = theme;       // colours itself from that theme's variables
+    swatch.title = name;
+    swatch.setAttribute('aria-label', name);
+    swatch.addEventListener('click', () => setTheme(theme));
+    themePicker.appendChild(swatch);
 }
-
-// Load saved theme or default to dark
-const savedTheme = localStorage.getItem('theme') || 'dark';
-setTheme(savedTheme);
-
-themeToggle.addEventListener('click', toggleTheme);
