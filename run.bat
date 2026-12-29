@@ -11,7 +11,7 @@ cd /d "%~dp0"
 echo ============================================================
 echo   CandyEcho is starting up...
 echo.
-echo   Web interface:      http://localhost:8100
+echo   Web interface:      http://127.0.0.1:8100
 echo   OpenAI TTS endpoint: http://localhost:8100/v1/audio/speech
 echo     ^(model: candyecho  -  point SillyTavern's "OpenAI Compatible"
 echo      TTS provider at the endpoint above^)
@@ -27,8 +27,10 @@ REM Wait until the backend has actually finished loading, then open the web
 REM interface. A hidden background PowerShell polls /health and only launches
 REM the browser once the server answers 200 -- so it never opens too early
 REM (model loading can take a while, the first run most of all). Gives up
-REM quietly after ~10-25 min if the server never comes up.
-start "" /min powershell -NoProfile -WindowStyle Hidden -Command "for($i=0;$i -lt 300;$i++){try{if((Invoke-WebRequest -UseBasicParsing -TimeoutSec 3 'http://localhost:8100/health').StatusCode -eq 200){Start-Process 'http://localhost:8100';exit}}catch{}; Start-Sleep -Seconds 2}"
+REM quietly after ~10-25 min if the server never comes up. The address is the one
+REM uvicorn prints: to a browser, localhost is another site, with its own saved
+REM copy of the page and its own settings.
+start "" /min powershell -NoProfile -WindowStyle Hidden -Command "for($i=0;$i -lt 300;$i++){try{if((Invoke-WebRequest -UseBasicParsing -TimeoutSec 3 'http://127.0.0.1:8100/health').StatusCode -eq 200){Start-Process 'http://127.0.0.1:8100';exit}}catch{}; Start-Sleep -Seconds 2}"
 
 REM Serving the web UI at / and the OpenAI-compatible endpoint at
 REM /v1/audio/speech from the same process, so both come up at once.
