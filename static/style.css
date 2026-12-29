@@ -2308,3 +2308,14 @@ button:disabled {
     flex: 0 1 220px;
     border-color: var(--input-border);
 }
+
+/* --- Parts the quality pass left for the listener --- */
+.flagged {
+    padding: 8px 12px;
+    background: var(--input-bg);
+    border-radius: 8px;
+}
+
+.flagged-why {
+    margin: 0 0 10px 34px;
+}

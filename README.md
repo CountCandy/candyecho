@@ -6,6 +6,7 @@ Generate coherent audio for arbitrary-length text using Echo-TTS, which has a ~3
 
 - Generate audio for arbitrary-length text
 - **Books and chapters** — import an EPUB or text file, split it into chapters, and queue them to be narrated with the tab closed
+- **Quality pass** — goes over each finished chapter, redoes its weak parts, and tells you which few to check by ear
 - **Clip finder** — give it hours of recordings and it finds the clips that make the best cloned voice, judged by the output and by your ears
 - **Storyteller export** — a clean ebook and a chaptered audiobook, ready to sync
 - Maintains voice coherence across chunks using blockwise inference
@@ -368,6 +369,31 @@ as a page header.
 - Editing a finished chapter marks it as changed, and the next **Narrate
   remaining chapters** includes it.
 
+#### Quality pass
+
+With **✨ Quality pass after each chapter** ticked, a finished chapter is gone over
+before the queue moves on. The best-of-N models listen to every part and compare it
+with the rest of the chapter. A part is suspect if several words in a row are
+missing or added, if it repeats itself or ends early, or if its wording, voice or
+pace stands out from its neighbours. Whispered, shouted and other tagged passages
+get more leeway.
+
+A suspect part gets up to nine new takes, three at a time, and the best one
+replaces it **only if it is better** than what was there. Two limits keep this from
+eating the night: it gives up on a part when a round brings no improvement, which
+usually means a name the checkers cannot spell, and a chapter gets at most one and
+a half new takes per part.
+
+What is still in doubt is marked **👂** on the chapter: play it, redo it, or press
+**Sounds fine**. Each entry says what was expected and what was heard. Chapters
+narrated without the pass can be gone over later with **✨**, and it can be run
+again on ones that were.
+
+It works alongside best-of-N, which picks between takes while a chapter is being
+made. The pass costs one listen per part plus the retakes, so leaving best-of-N off
+and the pass on is the quicker way to a clean chapter; both together is the most
+thorough.
+
 #### Exporting to Storyteller
 
 [Storyteller](https://storyteller-platform.gitlab.io/storyteller/) plays an ebook
@@ -404,7 +430,7 @@ PATCH  /books/{id}/chapters/{chapter}          change title, text or "narrate"
 POST   /books/{id}/chapters/{chapter}/split    {"before", "after", "title"}
 POST   /books/{id}/chapters/{chapter}/merge    join onto the chapter before
 GET    /queue                                  what is running and waiting
-POST   /queue                                  {"book_id", "chapter_ids"?, "restart"?, "settings": {"voice", ...}}
+POST   /queue                                  {"book_id", "chapter_ids"?, "restart"?, "polish_only"?, "settings": {"voice", "polish"?, ...}}
 POST   /queue/pause, /queue/resume
 DELETE /queue/{book}/{chapter}                 take a chapter off the queue
 POST   /books/{id}/export                      {"include_unnarrated"?, "partial"?}: build in the background
@@ -949,6 +975,7 @@ candyecho/
 │   ├── chapters.py                # Splits text into chapters
 │   ├── book_store.py              # Books and chapter scripts on disk
 │   ├── chapter_queue.py           # Narrates chapters in the background
+│   ├── quality_pass.py            # Finds and improves a chapter's weak parts
 │   ├── storyteller_export.py      # Clean EPUB + chaptered M4B
 │   ├── engine_setup.py            # Gets an engine and voice ready for a job
 │   ├── engines.py                 # The optional engines (Drama 3)

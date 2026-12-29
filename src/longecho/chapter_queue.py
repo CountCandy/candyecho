@@ -26,6 +26,7 @@ from .engines import ECHO_KEY
 from .files import read_text, write_atomic
 from .generation import continue_job, generate_text
 from .job_manager import Job, JobBusy
+from .quality_pass import polish_job
 from .remote_engines import EngineError
 from .schemas import GenerationSettings
 
@@ -45,6 +46,8 @@ class QueueItem:
     settings: dict = field(default_factory=dict)
     # Make new audio even if some or all of the chapter is already narrated.
     restart: bool = False
+    # Run the quality pass on audio that is already there, and nothing else.
+    polish_only: bool = False
 
     @property
     def key(self) -> tuple[str, str]:
@@ -133,6 +136,7 @@ class ChapterQueue:
                 added += 1
             elif already is not self.current:
                 already.settings, already.restart = item.settings, item.restart
+                already.polish_only = item.polish_only
         self._save()
         self._wake.set()
         return added
@@ -219,7 +223,7 @@ class ChapterQueue:
             self.message = f"Paused after {self._failures} chapters in a row failed: {error}"
 
     async def _narrate(self, item: QueueItem) -> bool:
-        """Generate one chapter. False if it was stopped but is still wanted."""
+        """Generate a chapter and go over it. False if stopped but still wanted."""
         settings = GenerationSettings(**item.settings)
         while True:
             try:
@@ -228,25 +232,50 @@ class ChapterQueue:
             except KeyError:
                 return True         # deleted or merged away while it waited
             job = await asyncio.to_thread(self._books.job_for, chapter)
-            if not item.restart and chapter_state(chapter, job) == "done":
+            narrated = job is not None and job.complete and not item.restart and (
+                item.polish_only or chapter_state(chapter, job) == "done"
+            )
+            if item.polish_only and not narrated:
+                raise EngineError("This chapter has no finished audio to go over")
+            if narrated and (job.review is not None or not (settings.polish or item.polish_only)):
+                logger.info(f"Chapter '{item.title}' finished")
                 return True
 
-            await self._wait_for_echo(settings)
-            if not self._stop_wanted:
-                await self._generate(item, book, chapter, job, settings)
-                job = await asyncio.to_thread(
-                    self._books.job_for, self._books.load(item.book_id).chapter(item.chapter_id)
-                )
-                if job is not None and job.complete:
-                    logger.info(f"Chapter '{item.title}' finished")
+            # What the audio was made with, not what the page is set to now.
+            engine_key = (job.settings or {}).get("engine", ECHO_KEY) if narrated else settings.engine
+            await self._wait_for_echo(engine_key)
+            if narrated and not self._stop_wanted:
+                try:
+                    await self._polish(job)
+                except Exception as e:
+                    if item.polish_only:
+                        raise
+                    # The chapter itself is fine, and so is the rest of the book.
+                    logger.error(f"No quality pass for '{item.title}': {e}")
+                    self._books.update_chapter(
+                        item.book_id, item.chapter_id, error=f"The quality pass could not run: {e}"
+                    )
                     return True
+            elif not self._stop_wanted:
+                await self._generate(item, book, chapter, job, settings)
             if self._stop_wanted:
                 return not any(i is item for i in self.items)
-            logger.info(f"Chapter '{item.title}' was interrupted; carrying on")
+            # Round again: it is done, was interrupted, or is ready to be gone over.
 
-    async def _wait_for_echo(self, settings: GenerationSettings) -> None:
+    async def _polish(self, job: Job) -> None:
+        self._progress = {}
+        async with aclosing(polish_job(self._app_state, job, lambda: self._stop_wanted)) as events:
+            async for event in events:
+                if event["type"] == "complete":
+                    break
+                self._progress = {
+                    "status": event["message"], "polishing": True,
+                    "done": event.get("done", 0), "total": event.get("total", 0),
+                }
+
+    async def _wait_for_echo(self, engine_key: str) -> None:
         """Let another Echo generation finish; starting ours would stop it."""
-        if settings.engine != ECHO_KEY:
+        if engine_key != ECHO_KEY:
             return
         while self._app_state.audio_generator.is_generating and not self._stop_wanted:
             self._progress = {"status": "Waiting for another generation to finish"}

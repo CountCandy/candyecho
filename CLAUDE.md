@@ -68,6 +68,7 @@ src/longecho/
 ├── chapters.py                 # Splitting plain text into chapters (stdlib only)
 ├── book_store.py               # Books and chapter scripts on disk (stdlib only)
 ├── chapter_queue.py            # Background worker that narrates chapters
+├── quality_pass.py             # Going over a finished job: find weak chunks, improve them
 ├── storyteller_export.py       # EPUB + M4B for Storyteller, built in the background
 ├── engine_setup.py             # setup_run: engine, voice and checks ready for a job (no HTTP)
 ├── audio_generator.py          # Echo chunk generation with context
@@ -148,6 +149,12 @@ uv run pytest tests/test_model_store.py tests/test_engine_servers.py tests/test_
   `JobManager.claim`; anything else that writes chunks must too.
 - **`ChapterQueue` lives on the event loop** and has no locks. Call it from async
   code, never from a worker thread.
+- **The quality pass never makes a chunk worse.** A new take replaces the old one
+  only if `_better` says so. `JobChunk.review` is what it decided (None: not looked
+  at, or redone since) and `Job.review` that it finished, which is what makes it
+  resumable. If the pass itself fails, the chapter still counts as narrated.
+- **Whisper hears 30 seconds.** `WhisperTranscriber` cuts longer audio at pauses;
+  do not feed the model directly.
 - **Storyteller syncs by listening**, matching audio to the EPUB's text; it has no
   transcript import. The EPUB must therefore hold what was spoken, minus directions,
   in the author's own spelling (`reading_text`), and narrated chapters need an

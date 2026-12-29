@@ -288,6 +288,7 @@ function makeChunkRow(jobId, chunk, jobRow) {
             const whole = jobRow.querySelector('.job-player');
             if (whole) whole.src = `/jobs/${encodeURIComponent(jobId)}/audio?format=wav&t=${Date.now()}`;
             showToast(`Chunk ${chunk.index + 1} redone`, 'success');
+            document.dispatchEvent(new CustomEvent('candy:chunk-redone'));
         } catch (error) {
             showToast(`Redo failed: ${error.message}`, 'error');
         }

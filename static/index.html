@@ -499,8 +499,13 @@
                     </div>
                     <div id="chapterList" class="chapter-list"></div>
                     <p class="adv-hint">Ticked chapters are narrated. Copyright, contents and similar pages start unticked. Each finished chapter is also a saved batch below, where you can redo a single chunk.</p>
+                    <label class="option-toggle">
+                        <input type="checkbox" id="queuePolish" checked>
+                        <span>✨ Quality pass after each chapter <small>— listens to every part, makes new takes of the weak ones, and keeps whichever is better. What it cannot settle is marked 👂 for you to hear. The first run downloads the listening models.</small></span>
+                    </label>
                     <p class="book-actions">
                         <button type="button" id="queueAll" class="mini-btn queue-all">▶ Narrate remaining chapters</button>
+                        <button type="button" id="polishAll" class="mini-btn" hidden></button>
                         <span id="queueWith" class="adv-hint"></span>
                     </p>
 

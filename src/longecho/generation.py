@@ -8,7 +8,7 @@ import logging
 import random
 import time
 from collections import deque
-from contextlib import aclosing
+from contextlib import aclosing, suppress
 from typing import AsyncGenerator
 
 import torchaudio
@@ -99,6 +99,33 @@ async def continuation_for(job_manager: JobManager, job: Job, index: int) -> tup
         logger.warning(f"Job {job.id}: previous chunk audio missing, going on without continuation")
         return None, ""
     return audio, job.chunks[index - 1].text
+
+
+async def take_of_chunk(
+    job: Job, setup: RunSetup, job_manager: JobManager, index: int, seed: int
+):
+    """Another take of one chunk, made as the original was but with a new seed.
+
+    None if the generation was stopped. With Echo it continues from the chunk
+    before it. The chunk after it was made to follow the *old* take, so that one
+    join can be slightly less smooth than the rest.
+    """
+    continuation_audio, previous_text = None, ""
+    if setup.continues_audio:
+        continuation_audio, previous_text = await continuation_for(job_manager, job, index)
+    _generation_id, generator = setup.generator.generate_long_audio(
+        [c.text for c in job.chunks], *setup.voice_args,
+        rng_seed=seed,
+        gen_params=(job.settings or {}).get("gen_params") or None,
+        start_index=index,
+        initial_continuation_audio=continuation_audio,
+        initial_previous_text=previous_text,
+    )
+    try:
+        return await asyncio.to_thread(next, generator, None)
+    finally:
+        with suppress(ValueError):      # still running if we were cancelled
+            generator.close()
 
 
 async def _run_claimed(

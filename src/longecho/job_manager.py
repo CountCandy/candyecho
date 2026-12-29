@@ -54,6 +54,9 @@ class JobChunk:
     wer: float | None = None
     takes: int | None = None
     voice_match: float | None = None  # 0-1 similarity to the reference clip
+    # What the quality pass made of it (quality_pass._review); None until then,
+    # and again after the chunk is redone.
+    review: dict | None = None
 
     @property
     def done(self) -> bool:
@@ -71,6 +74,8 @@ class Job:
     # The prompt exactly as it was submitted, before cleaning, normalisation
     # and chunking. Empty for batches saved before this was recorded.
     source_text: str = ""
+    # When the quality pass finished, and what it did. None if it has not.
+    review: dict | None = None
 
     # --- derived ---------------------------------------------------------
 
@@ -103,6 +108,14 @@ class Job:
         return self.total > 0 and self.done_count == self.total
 
     @property
+    def flagged(self) -> list[int]:
+        """Chunks the quality pass could not settle and nobody has approved."""
+        return [
+            c.index for c in self.chunks
+            if c.review and c.review["problems"] and not c.review["ok"]
+        ]
+
+    @property
     def preview(self) -> str:
         """The first few words of the batch, to tell saved batches apart."""
         words: list[str] = []
@@ -126,12 +139,14 @@ class Job:
             "resume_index": self.resume_index,
             "complete": self.complete,
             "settings": self.settings,
+            "review": self.review and {**self.review, "flagged": len(self.flagged)},
         }
 
     def as_dict(self) -> dict:
         payload = self.summary()
         payload["chunks"] = [asdict(c) for c in self.chunks]
         payload["source_text"] = self.source_text
+        payload["review"] = self.review
         return payload
 
     def prompt_text(self) -> tuple[str, bool]:
@@ -247,6 +262,7 @@ class JobManager:
         chunk.wer = wer
         chunk.takes = takes
         chunk.voice_match = voice_match
+        chunk.review = None
         self.save(job)
 
     def finish(self, job: Job, status: str = STATUS_COMPLETE) -> None:
@@ -274,6 +290,7 @@ class JobManager:
             settings=data.get("settings", {}),
             chunks=chunks,
             source_text=data.get("source_text", ""),
+            review=data.get("review"),
         )
 
     def list_jobs(self, limit: int | None = 50) -> list[Job]:

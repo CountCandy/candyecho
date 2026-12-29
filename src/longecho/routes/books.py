@@ -53,6 +53,8 @@ def _describe_chapter(chapter: Chapter, books: BookStore, queue: ChapterQueue, b
         "done": job.done_count if job else 0,
         "total": job.total if job else 0,
         "audio_duration": round(job.audio_duration, 1) if job else 0,
+        # Null until the quality pass has gone over the chapter.
+        "review": job.summary()["review"] if job else None,
     }
 
 
@@ -338,6 +340,30 @@ async def get_queue_state(queue: ChapterQueue = Depends(get_queue)):
     return queue.snapshot()
 
 
+def _to_polish(book: Book, books: BookStore, chapter_ids: list[str] | None) -> list[Chapter]:
+    """Finished chapters to run the quality pass on.
+
+    Asked for by name, a chapter that was gone over before is gone over again:
+    everything still flagged gets new takes.
+    """
+    chosen = []
+    for chapter in book.chapters:
+        job = books.job_for(chapter)
+        if job is None or not job.complete or books.job_manager.is_active(job.id):
+            continue
+        if chapter_ids is None:
+            if job.review is None:
+                chosen.append(chapter)
+        elif chapter.id in chapter_ids:
+            if job.review is not None:
+                for index in job.flagged:
+                    job.chunks[index].review = None
+                job.review = None
+                books.job_manager.save(job)
+            chosen.append(chapter)
+    return chosen
+
+
 @router.post("/queue")
 async def queue_chapters(
     body: QueueRequest,
@@ -359,7 +385,9 @@ async def queue_chapters(
     except EngineError as e:
         raise HTTPException(status_code=409, detail=str(e))
 
-    if body.chapter_ids is None:
+    if body.polish_only:
+        chapters = await asyncio.to_thread(_to_polish, book, books, body.chapter_ids)
+    elif body.chapter_ids is None:
         def needs_audio(chapter: Chapter) -> bool:
             return chapter.narrate and chapter_state(chapter, books.job_for(chapter)) != "done"
 
@@ -368,11 +396,15 @@ async def queue_chapters(
         wanted = set(body.chapter_ids)
         chapters = [c for c in book.chapters if c.id in wanted]
     if not chapters:
-        raise HTTPException(status_code=409, detail="No chapters need narrating")
+        raise HTTPException(
+            status_code=409,
+            detail="No finished chapters to go over" if body.polish_only else "No chapters need narrating",
+        )
 
     items = [
         QueueItem(
-            book.id, c.id, f"{book.title} · {c.title}", settings.model_dump(), body.restart
+            book.id, c.id, f"{book.title} · {c.title}", settings.model_dump(),
+            restart=body.restart and not body.polish_only, polish_only=body.polish_only,
         )
         for c in chapters
     ]

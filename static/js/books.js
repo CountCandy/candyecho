@@ -169,7 +169,11 @@
     function describeState(chapter) {
         const progress = `${chapter.done}/${chapter.total} chunks`;
         switch (chapter.state) {
-            case 'done': return `✓ ${formatLength(chapter.audio_duration / 60)} · ${chapter.voice}`;
+            case 'done': {
+                const review = chapter.review;
+                const made = review && review.improved ? ` · ✨ ${review.improved}` : '';
+                return `✓ ${formatLength(chapter.audio_duration / 60)} · ${chapter.voice}${made}`;
+            }
             case 'changed': return '✎ edited since it was narrated';
             case 'partial': return `◐ ${progress}`;
             case 'running': return '● narrating';
@@ -214,7 +218,8 @@
         const state = document.createElement('span');
         state.className = 'chapter-state';
         state.textContent = describeState(chapter);
-        state.title = chapter.error || '';
+        state.title = chapter.error || (chapter.review
+            ? `Quality pass: ${chapter.review.checked} parts heard, ${chapter.review.improved} improved` : '');
 
         const actions = document.createElement('span');
         actions.className = 'chapter-actions';
@@ -228,6 +233,13 @@
             const label = { done: '↻', changed: '↻', partial: '▶', failed: '▶' }[chapter.state] || '▶';
             const hint = finished ? 'Narrate this chapter again from the start'
                 : chapter.state === 'partial' ? 'Carry on narrating this chapter' : 'Narrate this chapter';
+            if (chapter.review && chapter.review.flagged) {
+                actions.append(makeButton(`👂 ${chapter.review.flagged}`,
+                    'Parts the quality pass was not sure about', () => toggleFlagged(chapter, row)));
+            } else if (finished && !chapter.review) {
+                actions.append(makeButton('✨', 'Quality pass: check this chapter and improve its weak parts',
+                    () => polish([chapter.id])));
+            }
             actions.append(makeButton(label, hint, async () => {
                 if (finished && !window.confirm(`Narrate "${chapter.title}" again? The audio you have stays in Saved batches.`)) return;
                 await addToQueue([chapter.id], finished);
@@ -236,13 +248,14 @@
         if (chapter.job_id && chapter.done > 0) {
             const audio = `/jobs/${encodeURIComponent(chapter.job_id)}/audio`;
             actions.append(makeButton('🔊', 'Listen to what has been narrated', async () => {
-                const open = row.nextElementSibling;
-                if (open && open.classList.contains('job-player')) {
+                const open = chapterList.querySelector(`.job-player[data-chapter="${chapter.id}"]`);
+                if (open) {
                     open.remove();
                     return;
                 }
                 const player = document.createElement('audio');
                 player.className = 'job-player';
+                player.dataset.chapter = chapter.id;
                 player.controls = true;
                 player.autoplay = true;
                 player.src = `${audio}?format=wav`;
@@ -261,11 +274,80 @@
         return row;
     }
 
+    // ---- parts worth hearing ----------------------------------------------
+
+    let flaggedOpen = null;     // chapter id whose list is open
+
+    async function toggleFlagged(chapter, row) {
+        const open = chapterList.querySelector('.flagged');
+        if (open) open.remove();
+        if (flaggedOpen === chapter.id) {
+            flaggedOpen = null;
+            return;
+        }
+        flaggedOpen = chapter.id;
+        await showFlagged(chapter, row);
+    }
+
+    async function showFlagged(chapter, row) {
+        const job = await requestJson(`/jobs/${encodeURIComponent(chapter.job_id)}`);
+        const box = document.createElement('div');
+        box.className = 'flagged';
+        for (const chunk of job.chunks) {
+            if (!chunk.review || !chunk.review.problems.length || chunk.review.ok) continue;
+            const line = makeChunkRow(job.id, chunk, box);
+            line.append(makeButton('✓ Sounds fine', 'Take this part off the list', async () => {
+                await api(`/jobs/${encodeURIComponent(job.id)}/chunks/${chunk.index}/approve`, 'POST');
+                line.remove();
+                await refreshBook();
+            }));
+            const why = document.createElement('p');
+            why.className = 'adv-hint flagged-why';
+            why.textContent = chunk.review.problems.join(', ')
+                + (chunk.review.tries ? `, also in ${chunk.review.tries} new takes` : '') + '. '
+                + chunk.review.slips.slice(0, 3).map(([expected, heard]) => {
+                    if (!heard) return `“${expected}” was not heard.`;
+                    if (!expected) return `“${heard}” was added.`;
+                    return `“${expected}” sounded like “${heard}”.`;
+                }).join(' ');
+            box.append(line, why);
+        }
+        const hint = document.createElement('p');
+        hint.className = 'adv-hint';
+        hint.textContent = 'These may be fine: whispers and unusual names often end up here. Redo makes a new take, which you can play straight away.';
+        const foot = document.createElement('p');
+        foot.className = 'book-actions';
+        foot.append(hint, makeButton('Close', 'Close this list', () => {
+            flaggedOpen = null;
+            box.remove();
+        }));
+        box.append(foot);
+        row.after(box);
+    }
+
+    async function polish(chapterIds) {
+        await api('/queue', 'POST', {
+            book_id: book.id,
+            chapter_ids: chapterIds,
+            settings: { ...readGenerationSettings(), voice: selectedVoice || book.chapters.find((c) => c.voice).voice },
+            polish_only: true,
+        });
+        showToast('Quality pass queued', 'success');
+        await loadQueue();
+    }
+
+    $('polishAll').addEventListener('click', () => run($('polishAll'), () => polish(null)));
+
+    $('queuePolish').checked = localStorage.getItem('candyecho.polish') !== '0';
+    $('queuePolish').addEventListener('change', () => {
+        localStorage.setItem('candyecho.polish', $('queuePolish').checked ? '1' : '0');
+    });
+
     function renderChapters() {
         // Keep players open across a refresh, so listening is not cut off.
         const players = new Map();
         for (const player of chapterList.querySelectorAll('.job-player')) {
-            players.set(player.previousElementSibling.dataset.chapter, player);
+            players.set(player.dataset.chapter, player);
         }
         const rows = book.chapters.map((chapter, i) => {
             const row = makeChapterRow(chapter, i);
@@ -273,7 +355,12 @@
             return row;
         });
         const playing = new Set([...players.values()].filter((p) => !p.paused));
+        const flagged = chapterList.querySelector('.flagged');
         chapterList.replaceChildren(...rows);
+        // An open list stays open, so that a redone part can still be played.
+        const at = book.chapters.findIndex((c) => c.id === flaggedOpen);
+        if (flagged && at >= 0) rows[at].after(flagged);
+        else flaggedOpen = null;
         for (const row of rows) {
             const player = players.get(row.dataset.chapter);
             if (!player) continue;
@@ -288,6 +375,9 @@
             ? `▶ Narrate ${left.length} remaining chapter${left.length === 1 ? '' : 's'}`
             : '✓ Nothing left to queue';
         queueAll.title = left.length ? `Around ${formatLength(minutes)} of audio` : '';
+        const unchecked = book.chapters.filter((c) => c.state === 'done' && !c.review);
+        $('polishAll').hidden = unchecked.length === 0;
+        $('polishAll').textContent = `✨ Quality pass on ${unchecked.length} finished chapter${unchecked.length === 1 ? '' : 's'}`;
         renderQueueWith();
     }
 
@@ -417,7 +507,9 @@
         const wanted = book.chapters.filter((c) => c.narrate);
         const missing = wanted.filter((c) => c.state !== 'done' && c.state !== 'changed');
         const changed = wanted.filter((c) => c.state === 'changed');
+        const doubtful = wanted.reduce((sum, c) => sum + ((c.review && c.review.flagged) || 0), 0);
         const notes = [];
+        if (doubtful) notes.push(`${doubtful} part${doubtful === 1 ? ' is' : 's are'} still marked 👂 as worth hearing.`);
         if (missing.length && missing.length < wanted.length) {
             notes.push(`${missing.length} of ${wanted.length} chapters are not narrated yet and will be left out.`);
         }
@@ -452,7 +544,7 @@
         const { added } = await api('/queue', 'POST', {
             book_id: book.id,
             chapter_ids: chapterIds,
-            settings: readGenerationSettings(),
+            settings: { ...readGenerationSettings(), polish: $('queuePolish').checked },
             restart,
         });
         showToast(added ? `${added} chapter${added === 1 ? '' : 's'} queued` : 'Already queued', 'success');
@@ -473,8 +565,8 @@
         if (now && queue.stopping) {
             text = `Stopping after this chunk: ${now.title}`;
         } else if (now) {
-            text = `Narrating ${now.title}`;
-            if (now.total) text += ` · chunk ${Math.min(now.done + 1, now.total)}/${now.total}`;
+            text = `${now.polishing ? '✨ Going over' : 'Narrating'} ${now.title}`;
+            if (now.total && !now.polishing) text += ` · chunk ${Math.min(now.done + 1, now.total)}/${now.total}`;
             if (now.eta_seconds != null) text += ` · ~${formatDuration(now.eta_seconds)} left`;
             if (now.status) text += ` · ${now.status}`;
             text += tail;
@@ -493,7 +585,7 @@
         queue = await api('/queue');
         renderQueue();
         const signature = JSON.stringify([
-            queue.current && queue.current.chapter_id, queue.items.map((i) => i.chapter_id), queue.message,
+            queue.current && [queue.current.chapter_id, queue.current.polishing], queue.items.map((i) => i.chapter_id), queue.message,
         ]);
         if (signature !== queueSignature) {
             queueSignature = signature;
@@ -513,6 +605,7 @@
         if (book && exporting && exporting.state === 'building') loadExport().catch(() => {});
     }, POLL_MS);
 
+    document.addEventListener('candy:chunk-redone', () => refreshBook().catch(() => {}));
     document.addEventListener('candy:voice', renderQueueWith);
     if ($('engineSelect')) {
         $('engineSelect').addEventListener('change', () => { renderQueueWith(); updateTagButton(); });

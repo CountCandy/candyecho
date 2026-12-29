@@ -102,6 +102,8 @@ class GenerationSettings(BaseModel):
     # Further voices from the library, recordings of the same speaker, sent as
     # additional references. Only engines that accept several use them.
     extra_voices: list[str] = Field(default_factory=list, max_length=16)
+    # Chapters only: when all chunks exist, go over them and improve the weak ones.
+    polish: bool = Field(False)
 
     def sampler_overrides(self, engine: Engine | None) -> dict:
         """The sampler settings this request changes from the engine's defaults."""
@@ -223,6 +225,8 @@ class QueueRequest(BaseModel):
     chapter_ids: list[str] | None = None
     settings: GenerationSettings
     restart: bool = False
+    # Only run the quality pass, on chapters that are already narrated.
+    polish_only: bool = False
 
 
 class ChooseClipsRequest(BaseModel):
