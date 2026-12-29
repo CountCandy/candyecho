@@ -18,11 +18,12 @@ import threading
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Iterable
+from typing import Callable, Iterable
 
 from .chapters import ChapterText
 from .files import read_text, write_atomic
 from .job_manager import STATUS_FAILED, Job, JobManager
+from .voice_sets import VoiceSets, renamed
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +43,11 @@ class Chapter:
     # The batch holding this chapter's audio, once there is one.
     job_id: str | None = None
     error: str | None = None
+    # Who reads it: see voice_sets. Empty for the voice chosen on the page.
+    voice: str = ""
+    # [voice, extra clips] its audio was started with. Kept here and not only in the
+    # batch, so that renaming a voice does not look like choosing another.
+    made_with: list | None = None
 
 
 @dataclass
@@ -64,15 +70,29 @@ class Book:
         return self.chapters[self.index_of(chapter_id)]
 
 
-def chapter_state(chapter: Chapter, job: Job | None) -> str:
+# A voice and the extra clips that go with it.
+Speaker = tuple[str, list[str]]
+
+
+def speaks_as(chapter: Chapter, job: Job, speaker: Speaker) -> bool:
+    """Whether a chapter's audio is in this voice."""
+    settings = job.settings or {}
+    voice, extras = chapter.made_with or (job.voice, settings.get("extra_voices") or [])
+    # Echo clones from one clip, so there the others make no difference.
+    return voice == speaker[0] and (settings.get("engine", "echo") == "echo" or extras == speaker[1])
+
+
+def chapter_state(chapter: Chapter, job: Job | None, speaker: Speaker | None = None) -> str:
     """Where a chapter stands: new, partial, failed, done or changed.
 
-    ``changed`` means the script was edited after its audio was finished.
+    ``changed`` means that its finished audio is of an older script, or in another
+    voice than ``speaker``, the one chosen for this chapter if there is one.
     """
     if job is None:
         return "failed" if chapter.error else "new"
     if job.complete:
-        return "done" if job.source_text == chapter.text else "changed"
+        current = job.source_text == chapter.text and (speaker is None or speaks_as(chapter, job, speaker))
+        return "done" if current else "changed"
     if chapter.error or job.status == STATUS_FAILED:
         return "failed"
     return "partial"
@@ -88,6 +108,7 @@ class BookStore:
     def __init__(self, root: Path | str, job_manager: JobManager):
         self.root = Path(root)
         self.job_manager = job_manager
+        self.voice_sets = VoiceSets(self.root / "voice-sets.json")
         self._lock = threading.RLock()
 
     def _path(self, book_id: str) -> Path:
@@ -183,9 +204,9 @@ class BookStore:
             book = self.load(book_id)
             i = book.index_of(chapter_id)
             book.chapters[i].text = before
-            book.chapters.insert(
-                i + 1, _new_chapter(ChapterText(title, after, book.chapters[i].narrate))
-            )
+            second = _new_chapter(ChapterText(title, after, book.chapters[i].narrate))
+            second.voice = book.chapters[i].voice
+            book.chapters.insert(i + 1, second)
             self._save(book)
             return book
 
@@ -228,7 +249,59 @@ class BookStore:
             self._save(book)
             return book
 
+    # --- who reads what --------------------------------------------------
+
+    def speaker_for(self, chapter: Chapter) -> Speaker | None:
+        """The voice chosen for a chapter, or None for the one on the page."""
+        if not chapter.voice:
+            return None
+        if found := self.voice_sets.get(chapter.voice):
+            return found.voice, list(found.extra_voices)
+        return None if chapter.voice.startswith("set:") else (chapter.voice, [])
+
+    def set_voice(self, book_id: str, chapter_ids: Iterable[str], choice: str) -> Book:
+        with self._lock:
+            book = self.load(book_id)
+            for chapter_id in chapter_ids:
+                book.chapter(chapter_id).voice = choice
+            self._save(book)
+            return book
+
+    def _edit_all(self, change: Callable[[Chapter], bool]) -> None:
+        """Apply a change to every chapter of every book; ``change`` says if it did."""
+        with self._lock:
+            for book in self.list():
+                if any([change(chapter) for chapter in book.chapters]):
+                    self._save(book)
+
+    def delete_voice_set(self, choice: str) -> None:
+        """Delete a set. Chapters that use it go back to the voice on the page."""
+        def forget(chapter: Chapter) -> bool:
+            used = chapter.voice == choice
+            chapter.voice = "" if used else chapter.voice
+            return used
+
+        self._edit_all(forget)
+        self.voice_sets.delete(choice)
+
+    def rename_voice(self, old: str, new: str) -> None:
+        """Follow a renamed voice, in every book and set that uses it."""
+        def follow(chapter: Chapter) -> bool:
+            before = chapter.voice, chapter.made_with
+            if chapter.voice == old:
+                chapter.voice = new
+            if chapter.made_with:
+                voice, extras = chapter.made_with
+                chapter.made_with = [new if voice == old else voice, renamed(extras, old, new)]
+            return before != (chapter.voice, chapter.made_with)
+
+        self.voice_sets.rename_voice(old, new)
+        self._edit_all(follow)
+
     # --- progress --------------------------------------------------------
+
+    def state_of(self, chapter: Chapter, job: Job | None) -> str:
+        return chapter_state(chapter, job, self.speaker_for(chapter))
 
     def job_for(self, chapter: Chapter) -> Job | None:
         """The chapter's batch, or None if it has none or it was deleted."""

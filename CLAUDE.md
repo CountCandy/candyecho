@@ -66,6 +66,7 @@ src/longecho/
 ├── clip_analysis.py            # Cutting recordings into clips, measuring them (numpy only)
 ├── clip_finder.py              # Background search for the clips that clone best
 ├── chapters.py                 # Splitting plain text into chapters, one file per chapter (stdlib only)
+├── voice_sets.py               # Named voices (a voice + extra clips) to give to chapters (stdlib only)
 ├── book_store.py               # Books and chapter scripts on disk (stdlib only)
 ├── chapter_queue.py            # Background worker that narrates chapters
 ├── quality_pass.py             # Going over a finished job: find weak chunks, improve them
@@ -160,6 +161,10 @@ uv run pytest tests/test_model_store.py tests/test_engine_servers.py tests/test_
 
 - **A chapter's audio is a saved job**, linked by `Chapter.job_id`. Do not store
   audio or progress in the book; `chapter_state` derives it from the job.
+- **`Chapter.voice` is a choice, not a copy**: empty (the page's voice), a voice's name,
+  or `set:<id>`. `BookStore.speaker_for` resolves it when a chapter starts, and
+  `state_of` calls finished audio `changed` when it is in another voice. Anything that
+  renames a voice must go through `BookStore.rename_voice` and the queue's.
 - **Only one writer per job.** `run_job` and the chunk redo hold
   `JobManager.claim`; anything else that writes chunks must too.
 - **`ChapterQueue` lives on the event loop** and has no locks. Call it from async

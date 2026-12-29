@@ -206,7 +206,8 @@
                 const made = review && review.improved ? ` · ${review.improved} improved` : '';
                 return `${formatLength(chapter.audio_duration / 60)} · ${chapter.voice}${made}`;
             }
-            case 'changed': return 'edited since it was narrated';
+            case 'changed': return chapter.changed === 'voice'
+                ? 'new voice chosen' : 'edited since it was narrated';
             case 'partial': return `${progress}`;
             case 'running': return 'narrating';
             case 'queued': return 'queued';
@@ -240,6 +241,7 @@
         title.className = 'chapter-title';
         title.value = chapter.title;
         title.maxLength = 300;
+        title.title = chapter.title;
         title.setAttribute('aria-label', `Title of chapter ${index + 1}`);
         title.addEventListener('change', () => run(null, async () => {
             const value = title.value.trim();
@@ -252,8 +254,15 @@
         setIcon(state, {
             done: 'check', changed: 'edit', partial: 'half', running: 'voice', queued: 'clock', failed: 'alert',
         }[chapter.state], describeState(chapter));
-        state.title = chapter.error || (chapter.review
+        state.title = chapter.error || (chapter.changed === 'voice'
+            ? `The audio is still ${chapter.voice}'s. Narrate it again to hear the new voice.` : chapter.review
             ? `Quality pass: ${chapter.review.checked} parts heard, ${chapter.review.improved} improved` : '');
+
+        const reader = window.CandyCast.picker(chapter.voice_choice, (choice) => run(reader, () => setVoices([chapter.id], choice)));
+        reader.className = 'chapter-voice';
+        reader.title = `Read by: ${window.CandyCast.label(chapter.voice_choice)}`;
+        reader.setAttribute('aria-label', `Voice for ${chapter.title}`);
+        reader.disabled = chapter.state === 'running';
 
         const actions = document.createElement('span');
         actions.className = 'chapter-actions';
@@ -304,9 +313,52 @@
         }
         actions.append(makeButton('edit', '', 'Read or edit the script', () => openEditor(chapter)));
 
-        row.append(narrate, number, title, state, actions);
+        row.append(narrate, number, title, reader, state, actions);
         return row;
     }
+
+    // ---- who reads which chapter ------------------------------------------
+
+    async function setVoices(chapterIds, voice) {
+        try {
+            showBook(await api(`${bookUrl()}/voices`, 'POST', { chapter_ids: chapterIds, voice }));
+        } catch (error) {
+            renderChapters();       // back to what is really chosen
+            throw error;
+        }
+    }
+
+    // "1-5, 8" as chapters, by the numbers in front of them.
+    function chaptersFrom(text) {
+        if (/^\s*(all)?\s*$/i.test(text)) return book.chapters;
+        const wanted = new Set();
+        for (const part of text.split(/[,;]+/).filter((p) => p.trim())) {
+            const range = part.trim().match(/^(\d+)(?:\s*[-–]\s*(\d+))?$/);
+            if (!range) throw new Error(`"${part.trim()}" is not a chapter number. Write something like 1-5, 8`);
+            const [from, to] = [Number(range[1]), Number(range[2] || range[1])];
+            if (from < 1 || to < from || to > book.chapters.length) {
+                throw new Error(`This book has chapters 1 to ${book.chapters.length}`);
+            }
+            for (let n = from; n <= to; n++) wanted.add(n - 1);
+        }
+        return book.chapters.filter((_, i) => wanted.has(i));
+    }
+
+    $('castApply').addEventListener('click', () => run($('castApply'), async () => {
+        const chosen = chaptersFrom($('castChapters').value);
+        const voice = $('castVoice').value;
+        await setVoices(chosen.map((c) => c.id), voice);
+        showToast(`${chosen.length} chapter${chosen.length === 1 ? '' : 's'}: ${window.CandyCast.label(voice)}`, 'success');
+    }));
+
+    function renderCast() {
+        window.CandyCast.fill($('castVoice'), $('castVoice').value);
+        const own = book ? book.chapters.filter((c) => c.voice_choice).length : 0;
+        $('castCount').textContent = own ? `${own} chapter${own === 1 ? ' has its' : 's have their'} own` : '';
+    }
+
+    // Sets were loaded, saved, deleted or renamed, or the voice library changed.
+    document.addEventListener('candy:cast', () => refreshBook().catch(() => {}));
 
     // ---- progress through the book ----------------------------------------
 
@@ -326,7 +378,7 @@
 
     const STATE_NAMES = {
         done: 'done', running: 'in progress', queued: 'queued', partial: 'started',
-        changed: 'edited since', failed: 'failed', new: 'not started',
+        changed: 'changed since', failed: 'failed', new: 'not started',
     };
 
     function renderTracker() {
@@ -497,6 +549,7 @@
         $('polishAll').hidden = unchecked.length === 0;
         $('polishAll').textContent = `Quality pass on ${unchecked.length} finished chapter${unchecked.length === 1 ? '' : 's'}`;
         renderQueueWith();
+        renderCast();
         renderTracker();
     }
 
@@ -667,7 +720,8 @@
         await refreshBook();
         const wanted = book.chapters.filter((c) => c.narrate);
         const missing = wanted.filter((c) => c.state !== 'done' && c.state !== 'changed');
-        const changed = wanted.filter((c) => c.state === 'changed');
+        const changed = wanted.filter((c) => c.changed === 'text');
+        const recast = wanted.filter((c) => c.changed === 'voice');
         const doubtful = wanted.reduce((sum, c) => sum + ((c.review && c.review.flagged) || 0), 0);
         const notes = [];
         if (doubtful) notes.push(`${doubtful} part${doubtful === 1 ? ' is' : 's are'} still marked with an ear as worth hearing.`);
@@ -676,6 +730,9 @@
         }
         if (changed.length) {
             notes.push(`${changed.length} chapter${changed.length === 1 ? ' was' : 's were'} edited after being narrated. The ebook gets the new text, the audio stays as it is.`);
+        }
+        if (recast.length) {
+            notes.push(`${recast.length} chapter${recast.length === 1 ? ' has' : 's have'} a different voice chosen since being narrated. The audiobook still has the old one.`);
         }
         if (notes.length && !window.confirm(`${notes.join('\n\n')}\n\nExport anyway?`)) return;
         exporting = await api(`${bookUrl()}/export`, 'POST', {
@@ -690,7 +747,8 @@
     function renderQueueWith() {
         const speaker = describeSpeaker();
         queueWith.textContent = speaker
-            ? `Uses your voice and sound settings: ${speaker}.`
+            ? `Uses your voice and sound settings: ${speaker}.${book && book.chapters.some((c) => c.narrate && c.voice_choice)
+                ? ' Chapters with a voice of their own use that instead.' : ''}`
             : 'Choose a voice first.';
     }
 

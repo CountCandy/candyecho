@@ -6,6 +6,7 @@ Generate coherent audio for arbitrary-length text using Echo-TTS, which has a ~3
 
 - Generate audio for arbitrary-length text
 - **Books and chapters** — import an EPUB or text file, split it into chapters, and queue them to be narrated with the tab closed
+- **A voice for every chapter** — give chapters different voices, or different sets of samples of one voice
 - **Scripts edited on request** — connect LM Studio, Ollama or any OpenAI-compatible LLM, say what to change, and keep only what you like
 - **Quality pass** — goes over each finished chapter, redoes its weak parts, and tells you which few to check by ear
 - **Made to be left alone** — retries failures, keeps Windows awake, and tells you when the book is done
@@ -387,6 +388,22 @@ and fills up as audio is made. It also shows what is queued, failed or edited si
 how much audio there is, and how much narrating is left at the pace so far (without
 the quality pass, which comes on top). Click a piece to go to its chapter.
 
+#### A voice for every chapter
+
+Each chapter has a voice menu. **Default voice** is the one chosen in the side column;
+anything else belongs to that chapter alone. Open **Voices by chapter** to set many at
+once, by number ("1-5, 8").
+
+To read a chapter from several samples, make a **voice set**: choose a voice in the
+side column, add its extra reference clips, and press **Save as a voice set**. You can
+make several from one speaker, say a calm and an angry one, and give each to the
+chapters it suits. Saving under an existing name changes that set everywhere.
+
+Chapters that are already narrated keep their audio when you choose another voice, but
+are marked and narrated again with the remaining ones. Echo clones from a single clip,
+so with Echo only a set's main voice counts. Voices differ in loudness: with more than
+one in a book, tick **Normalize volume**.
+
 #### Editing with a language model
 
 Open a chapter's script and, under **Connect a language model**, enter the address of
@@ -497,6 +514,9 @@ POST   /books/{book}/chapters                  add .txt files to a book
 GET    /books/{book}/chapters/{chapter}/text   the script as a .txt
 POST   /books/{book}/chapters/{chapter}/move   {"by": -1}
 DELETE /books/{book}/chapters/{chapter}
+POST   /books/{book}/voices                    {"chapter_ids", "voice"}: a voice, "set:<id>" or "" for the default
+GET    /voice-sets, PUT /voice-sets            {"name", "voice", "extra_voices"?}
+DELETE /voice-sets/{choice}
 GET    /llm, PUT /llm                          {"url", "model", "api_key"?, "part_chars"?}
 GET    /llm/models
 POST   /llm/edit                               {"text", "instruction", "title"?}; streams progress, then the result
@@ -1045,6 +1065,7 @@ candyecho/
 │   ├── chapters.py                # Splits text into chapters
 │   ├── book_store.py              # Books and chapter scripts on disk
 │   ├── chapter_queue.py           # Narrates chapters in the background
+│   ├── voice_sets.py              # Named voices to give to chapters
 │   ├── script_editor.py           # A connected LLM edits scripts on request
 │   ├── stay_awake.py              # Keeps Windows from sleeping while there is work
 │   ├── notifications.py           # Says when a long job is over

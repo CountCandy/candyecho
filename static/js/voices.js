@@ -206,6 +206,7 @@ function renameVoiceInList(oldName, newName) {
     if (favorites.delete(oldName)) { favorites.add(newName); saveFavorites(); }
     if (selectedVoice === oldName) selectedVoice = newName;
     renderVoiceList();
+    document.dispatchEvent(new CustomEvent('candy:voice-renamed'));
 }
 
 function toggleFavorite(name) {
