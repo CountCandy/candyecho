@@ -14,6 +14,8 @@ const otherPicker = document.getElementById('otherPicker');
 let voices = [];
 let durations = {};          // voice name -> seconds (or null)
 let selectedVoice = null;
+let characters = [];         // names, also of those without clips
+let characterOf = {};        // voice name -> character, if it has one
 const FAVORITES_KEY = 'candyecho.favorites';
 let favorites = new Set(loadFavorites());
 
@@ -33,14 +35,40 @@ function fmtDuration(sec) {
     return `${m}:${String(s).padStart(2, '0')}`;
 }
 
-const alpha = (list) => [...list].sort((a, b) => a.localeCompare(b));
+// "2" before "10", as people number their clips.
+const alpha = (list) => [...list].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
 const favoriteVoices = () => alpha(voices.filter((v) => favorites.has(v)));
 const otherVoiceNames = () => alpha(voices.filter((v) => !favorites.has(v)));
+
+// Voices by character, as [character, names] pairs; those without one come last.
+function byCharacter(names) {
+    const groups = [...characters, ''].map((c) => [c, alpha(names.filter((v) => (characterOf[v] || '') === c))]);
+    return groups.filter(([, list]) => list.length);
+}
+
+// The same as <optgroup>s, or plain options while nothing is sorted.
+function voiceOptions(names, makeOption) {
+    const groups = byCharacter(names);
+    if (groups.every(([character]) => !character)) return alpha(names).map(makeOption);
+    return groups.map(([character, list]) => {
+        const group = document.createElement('optgroup');
+        group.label = character || 'Unsorted';
+        group.append(...list.map(makeOption));
+        return group;
+    });
+}
+
+function setCharacters(data) {
+    characters = data.characters;
+    characterOf = data.clips;
+    renderVoiceList();
+}
 
 function renderVoiceList() {
     renderFavorites();
     renderOthers();
     updatePreviewButtons();
+    document.dispatchEvent(new CustomEvent('candy:library'));
 }
 
 function renderFavorites() {
@@ -119,13 +147,10 @@ function renderOthers() {
         placeholder.value = '';
         placeholder.textContent = 'Select a voice…';
         otherVoices.appendChild(placeholder);
-        for (const name of others) {
-            const opt = document.createElement('option');
-            opt.value = name;
+        otherVoices.append(...voiceOptions(others, (name) => {
             const d = fmtDuration(durations[name]);
-            opt.textContent = d ? `${name}  (${d})` : name;
-            otherVoices.appendChild(opt);
-        }
+            return new Option(d ? `${name}  (${d})` : name, name);
+        }));
     }
     syncOtherControls();
 }
@@ -194,6 +219,7 @@ function addVoice(name) {
 function removeVoice(name) {
     voices = voices.filter((v) => v !== name);
     delete durations[name];
+    delete characterOf[name];
     if (favorites.delete(name)) saveFavorites();
     if (selectedVoice === name) selectedVoice = alpha(voices)[0] || null;
     renderVoiceList();
@@ -203,6 +229,7 @@ function renameVoiceInList(oldName, newName) {
     if (!voices.includes(oldName)) return;  // already applied (e.g. via SSE)
     voices = voices.map((v) => (v === oldName ? newName : v));
     if (oldName in durations) { durations[newName] = durations[oldName]; delete durations[oldName]; }
+    if (oldName in characterOf) { characterOf[newName] = characterOf[oldName]; delete characterOf[oldName]; }
     if (favorites.delete(oldName)) { favorites.add(newName); saveFavorites(); }
     if (selectedVoice === oldName) selectedVoice = newName;
     renderVoiceList();
@@ -247,6 +274,7 @@ function updatePreviewButtons() {
     const otherOn = otherVoices.value && otherVoices.value === playingName;
     setIcon(otherPreview, otherOn ? 'pause' : 'play');
     otherPreview.classList.toggle('playing', !!otherOn);
+    document.dispatchEvent(new CustomEvent('candy:preview', { detail: { voice: playingName } }));
 }
 
 if (voicePreview) {
@@ -327,6 +355,8 @@ function subscribeToVoiceEvents() {
             removeVoice(data.voice);
         } else if (data.type === 'renamed') {
             renameVoiceInList(data.old, data.new);
+        } else if (data.type === 'characters') {
+            requestJson('/characters').then(setCharacters).catch(() => {});
         }
     };
 
@@ -347,6 +377,9 @@ async function loadVoices() {
         voices = list.map((v) => v.name);
         durations = {};
         for (const v of list) durations[v.name] = v.duration_seconds;
+        characters = data.characters || [];
+        characterOf = {};
+        for (const v of list) if (v.character) characterOf[v.name] = v.character;
 
         // Drop favorites for voices that no longer exist
         let changed = false;

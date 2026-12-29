@@ -1,5 +1,6 @@
 """Voice library: list, upload, preview, rename, delete, change events."""
 import asyncio
+import filecmp
 import logging
 import os
 import re
@@ -7,10 +8,11 @@ import tempfile
 from pathlib import Path
 from typing import AsyncGenerator
 
-from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
 
-from ..dependencies import get_voice_broadcaster, get_voice_manager
+from ..characters import Characters
+from ..dependencies import get_characters, get_voice_broadcaster, get_voice_manager
 from ..engine_setup import transcribe_voice_clip
 from ..remote_engines import EngineError
 from ..schemas import RenameVoiceRequest, TranscriptBody
@@ -46,17 +48,47 @@ def sanitize_voice_name(filename: str) -> str:
 
 
 @router.get("/voices")
-async def get_voices(voice_manager: VoiceManager = Depends(get_voice_manager)):
-    """List available voices with reference-audio durations."""
+async def get_voices(
+    voice_manager: VoiceManager = Depends(get_voice_manager),
+    characters: Characters = Depends(get_characters),
+):
+    """List available voices with reference-audio durations and characters."""
     return {
-        "voices": voice_manager.get_voice_info()
+        "voices": [
+            {**info, "character": characters.of(info["name"])} for info in voice_manager.get_voice_info()
+        ],
+        "characters": characters.names,
     }
+
+
+def _free_name(voice_name: str, character: str, voice_manager: VoiceManager) -> str:
+    """A name for a clip of a character when its own is taken, as "01" soon is."""
+    taken = {name.casefold() for name in voice_manager.get_voice_names()}
+
+    def free(name: str) -> bool:
+        return name.casefold() not in taken and not (voice_manager.voice_dir / f"{name}.wav").exists()
+
+    prefixed = sanitize_voice_name(f"{character} {voice_name}")
+    names = [voice_name, prefixed, *(f"{prefixed} {n}" for n in range(2, 1000))]
+    return next(name for name in names if free(name))
+
+
+def _find_same(upload: Path, voice_manager: VoiceManager) -> str | None:
+    """The voice whose file is the same as this one, byte for byte."""
+    size = upload.stat().st_size
+    for name in voice_manager.get_voice_names():
+        path = voice_manager.get_voice_path(name)
+        if path is not None and path.stat().st_size == size and filecmp.cmp(upload, path, shallow=False):
+            return name
+    return None
 
 
 @router.post("/voices")
 async def upload_voice(
     file: UploadFile = File(...),
+    character: str = Form("", max_length=80),
     voice_manager: VoiceManager = Depends(get_voice_manager),
+    characters: Characters = Depends(get_characters),
 ):
     """
     Upload a .wav voice sample via the web interface.
@@ -68,6 +100,10 @@ async def upload_voice(
     The upload is written to a temp file and atomically moved into place, which
     the directory watcher sees as a "moved" event (ignored), so the voice is
     processed exactly once - here.
+
+    With ``character``, the clip is filed under it. A name that is taken then gets
+    the character's in front, and a file that is already in the library is not
+    added twice (``status`` is "duplicate").
     """
     filename = file.filename or ""
     if not filename.lower().endswith(".wav"):
@@ -77,13 +113,14 @@ async def upload_voice(
     if not voice_name:
         raise HTTPException(status_code=400, detail="Invalid or empty voice name")
 
-    if voice_name in voice_manager.get_voice_names():
+    character = " ".join(character.split())
+    if voice_name in voice_manager.get_voice_names() and not character:
         raise HTTPException(status_code=409, detail=f"Voice '{voice_name}' already exists")
 
     voice_dir = voice_manager.voice_dir
     voice_dir.mkdir(parents=True, exist_ok=True)
     dest = voice_dir / f"{voice_name}.wav"
-    if dest.exists():
+    if dest.exists() and not character:
         raise HTTPException(status_code=409, detail=f"Voice '{voice_name}' already exists")
 
     # Stream to a temp file in the same directory (hidden, non-.wav so the
@@ -106,6 +143,15 @@ async def upload_voice(
                 out.write(chunk)
         if size == 0:
             raise HTTPException(status_code=400, detail="Uploaded file is empty")
+        if character:
+            character = characters.create(character)
+            if same := await asyncio.to_thread(_find_same, tmp, voice_manager):
+                tmp.unlink(missing_ok=True)
+                if characters.of(same) is None:
+                    characters.move([same], character)
+                return {"status": "duplicate", "voice": same, "character": characters.of(same)}
+            voice_name = _free_name(voice_name, character, voice_manager)
+            dest = voice_dir / f"{voice_name}.wav"
         os.replace(tmp, dest)
     except HTTPException:
         tmp.unlink(missing_ok=True)
@@ -124,8 +170,10 @@ async def upload_voice(
         logger.error(f"Failed to process uploaded voice '{voice_name}': {e}")
         raise HTTPException(status_code=400, detail=f"Could not process audio: {e}")
 
+    if character:
+        characters.move([voice_name], character)
     logger.info(f"Voice '{voice_name}' uploaded and ready")
-    return {"status": "ready", "voice": voice_name}
+    return {"status": "ready", "voice": voice_name, **({"character": character} if character else {})}
 
 
 @router.get("/voices/{voice_name}/audio")
@@ -163,6 +211,7 @@ async def rename_voice_endpoint(
         raise HTTPException(status_code=409, detail=str(e))
 
     request.app.state.transcripts.rename(voice_name, new_name)
+    await asyncio.to_thread(request.app.state.characters.rename_clip, voice_name, new_name)
     await asyncio.to_thread(request.app.state.books.rename_voice, voice_name, new_name)
     request.app.state.chapter_queue.rename_voice(voice_name, new_name)
     voice_broadcaster.broadcast({"type": "renamed", "old": voice_name, "new": new_name})
@@ -182,6 +231,7 @@ async def delete_voice_endpoint(
         raise HTTPException(status_code=404, detail=f"Voice '{voice_name}' not found")
     await asyncio.to_thread(voice_manager.delete_voice, voice_name)
     request.app.state.transcripts.delete(voice_name)
+    await asyncio.to_thread(request.app.state.characters.forget_clip, voice_name)
     voice_broadcaster.broadcast({"type": "removed", "voice": voice_name})
     logger.info(f"Voice '{voice_name}' deleted")
     return {"status": "deleted", "voice": voice_name}
@@ -250,6 +300,8 @@ async def voice_events(
     - ready: Voice processed and available
     - error: Voice processing failed
     - removed: Voice file deleted and unloaded
+    - renamed: Voice has another name (``old``, ``new``)
+    - characters: Clips were sorted differently; fetch them again
     """
     async def event_generator() -> AsyncGenerator[str, None]:
         queue = voice_broadcaster.subscribe()

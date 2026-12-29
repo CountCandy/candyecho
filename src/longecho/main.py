@@ -18,6 +18,7 @@ from longecho._vendor.echo_tts import (
 from .audio_generator import AudioGenerator
 from .book_store import BookStore
 from .chapter_queue import ChapterQueue
+from .characters import Characters
 from .clip_finder import ClipFinder, SearchStore
 from .dependencies import get_voice_manager
 from .engines import build_engines
@@ -28,6 +29,7 @@ from .notifications import Notifier
 from .routes import (
     audition,
     books,
+    characters,
     clip_finder,
     engines,
     generate,
@@ -114,6 +116,9 @@ async def lifespan(app: FastAPI):
         log_dir=Path(os.environ.get("CANDYECHO_LOGS_DIR", "logs")),
     )
     app.state.transcripts = TranscriptStore(Path("voice_library"))
+    app.state.characters = Characters(
+        os.environ.get("CANDYECHO_CHARACTERS", "voice_library/characters.json")
+    )
 
     # Engines the user asked to have ready: launched now, in the background, so
     # their model is loading while Echo's voices and the page come up.
@@ -286,7 +291,7 @@ class PageFiles(StaticFiles):
 app = FastAPI(title="CandyEcho", lifespan=lifespan)
 app.mount("/static", PageFiles(directory="static"), name="static")
 for module in (
-    voices, text, engines, audition, clip_finder, generate, jobs, books, llm, notifications,
+    voices, characters, text, engines, audition, clip_finder, generate, jobs, books, llm, notifications,
     openai_api,
 ):
     app.include_router(module.router)

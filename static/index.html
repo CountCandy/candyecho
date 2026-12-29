@@ -33,6 +33,7 @@
             <nav class="tabs" role="tablist" aria-label="Sections">
                 <button type="button" role="tab" id="tabbtn-speak" class="tab" data-tab="speak" data-icon="voice" aria-controls="tab-speak" aria-selected="true">Speak</button>
                 <button type="button" role="tab" id="tabbtn-books" class="tab" data-tab="books" data-icon="book" aria-controls="tab-books" aria-selected="false">Books <span id="queueBadge" class="tab-count"></span></button>
+                <button type="button" role="tab" id="tabbtn-characters" class="tab" data-tab="characters" data-icon="people" aria-controls="tab-characters" aria-selected="false">Characters</button>
                 <button type="button" role="tab" id="tabbtn-clips" class="tab" data-tab="clips" data-icon="search" aria-controls="tab-clips" aria-selected="false">Clip finder <span id="clipsBadge" class="tab-count"></span></button>
                 <button type="button" role="tab" id="tabbtn-batches" class="tab" data-tab="batches" data-icon="archive" aria-controls="tab-batches" aria-selected="false">Saved batches <span id="jobsCount" class="tab-count"></span></button>
                 <button type="button" role="tab" id="tabbtn-guide" class="tab" data-tab="guide" data-icon="help" aria-controls="tab-guide" aria-selected="false">Guide</button>
@@ -310,6 +311,48 @@
                         </p>
                         <div id="exportTrack" class="engine-bar" hidden><div id="exportFill" class="engine-bar-fill"></div></div>
                         <p id="exportState" class="adv-hint" aria-live="polite"></p>
+                    </div>
+                </div>
+            </section>
+
+            <section class="tab-panel" id="tab-characters" role="tabpanel" aria-labelledby="tabbtn-characters" hidden>
+                <div class="card" id="library">
+                    <div class="card-head">
+                        <h2>Characters</h2>
+                        <button type="button" id="characterNew" class="mini-btn" data-icon="folder-add">New character</button>
+                        <button type="button" id="characterFolder" class="mini-btn queue-all" title="Its .wav files become clips of a character with the folder's name. A folder of folders makes one character for each." data-icon="folder">Upload a folder</button>
+                        <input type="file" id="characterFolderFiles" webkitdirectory multiple hidden>
+                    </div>
+                    <p class="muted">Keep each character's clips together. Drop folders or .wav files anywhere here, and drag clips onto a character to move them.</p>
+                    <div id="libraryUpload" class="queue-bar" hidden>
+                        <div class="queue-top">
+                            <span id="libraryUploadState" class="queue-state" aria-live="polite"></span>
+                            <button type="button" id="libraryUploadStop" class="mini-btn" data-icon="stop">Stop</button>
+                        </div>
+                        <div class="engine-bar"><div id="libraryUploadFill" class="engine-bar-fill"></div></div>
+                    </div>
+                    <div class="library">
+                        <div id="characterList" class="character-list" role="group" aria-label="Characters"></div>
+                        <div class="character-clips">
+                            <div class="card-head">
+                                <h3 id="characterName"></h3>
+                                <button type="button" id="characterUpload" class="mini-btn" data-icon="upload">Add .wav files</button>
+                                <input type="file" id="characterFiles" accept=".wav,audio/wav,audio/x-wav" multiple hidden>
+                                <button type="button" id="characterRename" class="mini-btn icon-only" title="Rename this character" data-icon="edit"></button>
+                                <button type="button" id="characterDelete" class="mini-btn icon-only" title="Delete this character. Its clips are kept." data-icon="trash"></button>
+                            </div>
+                            <div class="library-tools">
+                                <label class="library-all"><input type="checkbox" id="clipsAll" aria-label="Tick all clips shown"> <span id="clipsCount"></span></label>
+                                <input type="search" id="clipsSearch" placeholder="Search clips" aria-label="Search clips" autocomplete="off">
+                            </div>
+                            <div id="clipsActions" class="library-actions" hidden>
+                                <label for="clipsMove">Move to</label>
+                                <select id="clipsMove"></select>
+                                <button type="button" id="clipsSet" class="mini-btn" title="Drama 3 then clones from all of them together. Give the set to chapters on the Books tab." data-icon="save">Save as a voice set</button>
+                                <button type="button" id="clipsDelete" class="mini-btn" data-icon="trash">Delete</button>
+                            </div>
+                            <div id="clipsList" class="library-list"></div>
+                        </div>
                     </div>
                 </div>
             </section>
@@ -738,6 +781,7 @@
     <script src="/static/js/jobs.js"></script>
     <script src="/static/js/engines.js"></script>
     <script src="/static/js/cast.js"></script>
+    <script src="/static/js/characters.js"></script>
     <script src="/static/js/books.js"></script>
     <script src="/static/js/llm.js"></script>
     <script src="/static/js/clips.js"></script>

@@ -228,6 +228,10 @@ async def save_clips(
     except Exception as e:
         logger.error(f"Could not save the clips as '{base}': {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"Could not save the voice: {e}")
+    # Filed together, under the name of whoever is speaking.
+    characters = request.app.state.characters
+    await asyncio.to_thread(lambda: characters.move(names, characters.create(body.name.strip()[:80])))
+    voice_broadcaster.broadcast({"type": "characters"})
     for name in names:
         voice_broadcaster.broadcast({"type": "ready", "voice": name})
     return {"voices": names}

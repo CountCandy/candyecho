@@ -6,6 +6,7 @@ Generate coherent audio for arbitrary-length text using Echo-TTS, which has a ~3
 
 - Generate audio for arbitrary-length text
 - **Books and chapters** — import an EPUB or text file, split it into chapters, and queue them to be narrated with the tab closed
+- **Characters** — keep each character's clips together, upload whole folders, and move clips by dragging
 - **A voice for every chapter** — give chapters different voices, or different sets of samples of one voice
 - **Scripts edited on request** — connect LM Studio, Ollama or any OpenAI-compatible LLM, say what to change, and keep only what you like
 - **Quality pass** — goes over each finished chapter, redoes its weak parts, and tells you which few to check by ear
@@ -98,6 +99,24 @@ match the reference to the material either way (for a textbook, measured
 narration rather than animated conversation).
 
 You can also add voices at runtime from the web interface — drop a `.wav` onto the upload area (or click it to browse). The voice is preprocessed and ready to use without restarting, so there's no need to pre-populate `voice_library/`.
+
+#### Characters
+
+The **Characters** tab sorts the library by who is speaking:
+
+- **Upload a folder**, or drop one on the page, and its `.wav` files become clips of a
+  character with the folder's name. A folder that only holds folders makes one
+  character for each of them. **Add .wav files** adds to the character that is open.
+- **Move clips** by dragging them onto a character, or tick several (Shift ticks a
+  stretch) and use **Move to**.
+- **Save as a voice set** turns up to nine ticked clips into a voice set for a chapter.
+
+Clips can have the same file name for every character: a second `01.wav` is called
+"Melina 01". A file that is already in the library is not added again. Voice menus are
+grouped by character, and the clips saved by the clip finder are filed under theirs.
+
+Characters are labels, kept in `voice_library/characters.json`. The files themselves all
+stay in `voice_library/`, and deleting a character keeps its clips.
 
 ### 3. Run the Server
 
@@ -1010,7 +1029,9 @@ engine card; the full log is in `logs/engine-drama3.log`.
 
 - `GET /` - Web UI
 - `GET /voices` - List available voices (each with its reference-audio duration)
-- `POST /voices` - Upload a `.wav` voice sample (multipart form field `file`); it's saved to `voice_library/`, preprocessed, and added to the voice list
+- `GET /characters`, `POST /characters` `{"name"}`, `PATCH /characters` `{"name", "new_name"}`, `DELETE /characters?name=` - Characters of the voice library
+- `POST /characters/move` `{"voices", "character"}` - File clips under a character (empty: unsorted)
+- `POST /voices` - Upload a `.wav` voice sample (multipart form field `file`, optional `character`); it's saved to `voice_library/`, preprocessed, and added to the voice list
 - `GET /voices/{name}/audio` - Download/preview a voice's reference `.wav`
 - `POST /voices/{name}/rename` - Rename a voice. JSON body: `{"new_name": "..."}`
 - `GET /cleaning-rules` - List the textbook-cleaning rules and presets
@@ -1065,6 +1086,7 @@ candyecho/
 │   ├── chapters.py                # Splits text into chapters
 │   ├── book_store.py              # Books and chapter scripts on disk
 │   ├── chapter_queue.py           # Narrates chapters in the background
+│   ├── characters.py              # Which character each clip belongs to
 │   ├── voice_sets.py              # Named voices to give to chapters
 │   ├── script_editor.py           # A connected LLM edits scripts on request
 │   ├── stay_awake.py              # Keeps Windows from sleeping while there is work

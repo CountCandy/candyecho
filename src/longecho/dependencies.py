@@ -4,6 +4,7 @@ from fastapi import Request
 from .audio_generator import AudioGenerator
 from .book_store import BookStore
 from .chapter_queue import ChapterQueue
+from .characters import Characters
 from .clip_finder import ClipFinder
 from .job_manager import JobManager
 from .storyteller_export import Exporter
@@ -13,6 +14,10 @@ from .voice_manager import VoiceManager
 
 def get_voice_manager(request: Request) -> VoiceManager:
     return request.app.state.voice_manager
+
+
+def get_characters(request: Request) -> Characters:
+    return request.app.state.characters
 
 
 def get_audio_generator(request: Request) -> AudioGenerator:

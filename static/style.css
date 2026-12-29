@@ -301,6 +301,14 @@ input[type="checkbox"]:checked {
     border-color: var(--accent);
 }
 
+input[type="checkbox"]:indeterminate::before {
+    content: '';
+    width: 9px;
+    height: 2.5px;
+    border-radius: 2px;
+    background: var(--accent);
+}
+
 input[type="checkbox"]:checked::before {
     content: '';
     width: 10px;
@@ -1941,6 +1949,160 @@ h1 {
     font-variant-numeric: tabular-nums;
 }
 
+/* --- Characters ------------------------------------------------------------ */
+
+h3 {
+    font-size: 17px;
+    font-weight: 700;
+}
+
+.library {
+    display: grid;
+    grid-template-columns: 220px minmax(0, 1fr);
+    align-items: start;
+    gap: 20px;
+    margin-top: 16px;
+}
+
+.character-list {
+    display: grid;
+    gap: 2px;
+    max-height: 70vh;
+    overflow-y: auto;
+}
+
+.character-item {
+    justify-content: flex-start;
+    width: 100%;
+    min-height: 40px;
+    background: none;
+    text-align: left;
+}
+
+.character-item > span {
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.character-item > small {
+    color: inherit;
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+    font-weight: 500;
+}
+
+.character-item[aria-pressed="true"] {
+    background: var(--accent);
+    color: var(--accent-ink);
+}
+
+.character-item[aria-pressed="true"]:hover:not(:disabled) {
+    background: var(--accent-hover);
+}
+
+.character-item.dragover,
+.character-clips.dragover {
+    outline: 2px dashed var(--accent);
+    outline-offset: -2px;
+    background: var(--accent-wash);
+    color: var(--ink);
+}
+
+.character-clips {
+    padding: 14px 16px 16px;
+    border-radius: 12px;
+    background: var(--field);
+}
+
+.character-clips h3 {
+    flex: 1 1 120px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.library-tools,
+.library-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+    margin-bottom: 8px;
+}
+
+.library-tools > input {
+    flex: 1 1 160px;
+    width: auto;
+}
+
+.library-all {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding-left: 10px;
+    cursor: pointer;
+}
+
+.library-actions {
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: var(--accent-wash);
+}
+
+.library-actions > select {
+    flex: 0 1 200px;
+    width: auto;
+    padding-block: 5px;
+}
+
+.library-list {
+    max-height: 60vh;
+    overflow-y: auto;
+}
+
+.clip {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 4px 6px 4px 10px;
+    border-radius: 8px;
+    cursor: grab;
+    user-select: none;
+}
+
+.clip:hover {
+    background: var(--raised);
+}
+
+.clip.ticked {
+    background: var(--accent-wash);
+}
+
+.clip-name {
+    flex: 1;
+    overflow: hidden;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.clip-of {
+    color: var(--ink-soft);
+    font-size: 14px;
+}
+
+.clip .mini-btn:not(:hover, .playing) {
+    background: none;
+}
+
+.library-empty {
+    padding: 26px 16px;
+    color: var(--ink-soft);
+    text-align: center;
+}
+
 /* --- Clip finder ----------------------------------------------------------- */
 
 #clipSearches {
@@ -2187,6 +2349,14 @@ h1 {
 
     .chapter-row {
         grid-template-columns: auto 22px minmax(0, 1fr);
+    }
+
+    .library {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .character-list {
+        max-height: 230px;
     }
 
     .chapter-voice,
