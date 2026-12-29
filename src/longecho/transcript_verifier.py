@@ -351,6 +351,26 @@ def _to_mono_16k(audio: Any, sample_rate: int) -> Any:
     return wave
 
 
+# Whisper hears 30 seconds and silently ignores the rest.
+WHISPER_SECONDS = 29.0
+
+
+def split_at_pauses(wave: Any, limit: float = WHISPER_SECONDS, rate: int = ASR_SAMPLE_RATE) -> list[Any]:
+    """Cut a 1-D waveform into pieces Whisper can hear whole.
+
+    Each cut falls in the quietest moment of the last third of a piece, so that
+    it lands between words.
+    """
+    pieces, window = [], int(0.2 * rate)
+    while wave.shape[-1] > limit * rate:
+        first, last = int(limit * rate * 2 / 3), int(limit * rate)
+        levels = wave[first:last].abs().unfold(0, window, window // 4).mean(dim=1)
+        cut = first + int(levels.argmin()) * (window // 4) + window // 2
+        pieces.append(wave[:cut])
+        wave = wave[cut:]
+    return [*pieces, wave]
+
+
 class CandidateSelector:
     """Scores generated takes and picks the one that best matches the text."""
 
@@ -638,10 +658,13 @@ class WhisperTranscriber:
                 self.language_supported = False
 
     def transcribe(self, audio: Any, sample_rate: int) -> str:
+        wave = _to_mono_16k(audio, sample_rate)
+        return " ".join(self._transcribe_piece(piece).strip() for piece in split_at_pauses(wave))
+
+    def _transcribe_piece(self, wave: Any) -> str:
         import torch
 
         with torch.inference_mode():
-            wave = _to_mono_16k(audio, sample_rate)
             features = self.processor(
                 wave.numpy(), sampling_rate=ASR_SAMPLE_RATE, return_tensors="pt"
             ).input_features.to(self.device, self.dtype)

@@ -12,7 +12,7 @@ from ..audio_output import AUDIO_MEDIA_TYPES, assemble_audio, chunk_to_wav_bytes
 from ..dependencies import get_job_manager, get_voice_manager
 from ..engine_setup import find_engine, setup_run
 from ..engines import ECHO_KEY
-from ..generation import continuation_for
+from ..generation import take_of_chunk
 from ..job_manager import JobBusy, JobManager
 from ..remote_engines import EngineError
 from ..schemas import RedoRequest
@@ -149,16 +149,29 @@ async def redo_job_chunk(
     The same engine, voice and settings as the original run are used, with a
     new seed, so the result is another take of the same words. Only that
     chunk's file changes; downloads of the batch pick it up automatically.
-
-    With Echo the new take continues from the chunk before it, as the original
-    did. The chunk after it was generated to follow the *old* take, so that one
-    join can be slightly less smooth than the rest.
     """
     try:
         with job_manager.claim(job_id):
             return await _redo_chunk(request.app.state, job_id, index, body, job_manager, voice_manager)
     except JobBusy as e:
         raise HTTPException(status_code=409, detail=str(e))
+
+
+@router.post("/jobs/{job_id}/chunks/{index}/approve")
+async def approve_chunk(
+    job_id: str, index: int, job_manager: JobManager = Depends(get_job_manager)
+):
+    """Take a chunk the quality pass was unsure about off the list to hear."""
+    try:
+        with job_manager.claim(job_id):
+            job = load_job_or_404(job_manager, job_id)
+            if index not in job.flagged:
+                raise HTTPException(status_code=404, detail="That chunk is not waiting to be heard")
+            job.chunks[index].review["ok"] = True
+            await asyncio.to_thread(job_manager.save, job)
+    except JobBusy as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    return {"job_id": job.id, "index": index, "flagged": len(job.flagged)}
 
 
 async def _redo_chunk(
@@ -188,21 +201,7 @@ async def _redo_chunk(
         ):
             pass
         setup = prepared["run"]
-        continuation_audio, previous_text = None, ""
-        if setup.continues_audio:
-            continuation_audio, previous_text = await continuation_for(job_manager, job, index)
-        _gen_id, generator = setup.generator.generate_long_audio(
-            [c.text for c in job.chunks], *setup.voice_args,
-            rng_seed=seed,
-            gen_params=settings.get("gen_params") or None,
-            start_index=index,
-            initial_continuation_audio=continuation_audio,
-            initial_previous_text=previous_text,
-        )
-        try:
-            audio = await asyncio.to_thread(next, generator, None)
-        finally:
-            generator.close()
+        audio = await take_of_chunk(job, setup, job_manager, index, seed)
     except EngineError as e:
         raise HTTPException(status_code=502, detail=str(e))
     if audio is None:
