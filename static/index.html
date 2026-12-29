@@ -349,6 +349,7 @@
                                 <label for="clipsMove">Move to</label>
                                 <select id="clipsMove"></select>
                                 <button type="button" id="clipsSet" class="mini-btn" title="Drama 3 then clones from all of them together. Give the set to chapters on the Books tab." data-icon="save">Save as a voice set</button>
+                                <button type="button" id="clipsFind" class="mini-btn" title="Let the clip finder try these and pick the best" data-icon="search">Find the best</button>
                                 <button type="button" id="clipsDelete" class="mini-btn" data-icon="trash">Delete</button>
                             </div>
                             <div id="clipsList" class="library-list"></div>
@@ -360,12 +361,28 @@
             <section class="tab-panel" id="tab-clips" role="tabpanel" aria-labelledby="tabbtn-clips" hidden>
                 <div class="card" id="clipsPanel">
                     <div class="card-head"><h2>Find the best clips for a voice</h2></div>
-                    <p class="muted">Give it recordings of one person, from a few clips to many hours. It cuts out the clean parts, then has Drama 3 speak from each one and measures the result. It runs in the background, so you can close this page. At the end you pick the winner by ear.</p>
+                    <p class="muted">Give it clips you have, or recordings of one person, from a few minutes to many hours. It takes the clean parts, then has Drama 3 speak from each one and measures the result. It runs in the background, so you can close this page. At the end you pick the winner by ear.</p>
+                    <h4>Clips from your library</h4>
+                    <div class="library-tools">
+                        <select id="clipFrom" aria-label="Whose clips"></select>
+                        <input type="search" id="clipFromSearch" placeholder="Search clips" aria-label="Search clips" autocomplete="off" hidden>
+                    </div>
+                    <div id="clipPicker" class="character-clips" hidden>
+                        <div class="library-tools">
+                            <label class="library-all"><input type="checkbox" id="clipPickAll" aria-label="Tick all clips shown"> <span id="clipPickCount"></span></label>
+                            <button type="button" id="clipDropTicked" class="mini-btn" data-icon="trash">Delete the ticked</button>
+                            <button type="button" id="clipDropRest" class="mini-btn" data-icon="trash">Delete the unticked</button>
+                        </div>
+                        <div id="clipPickList" class="library-list"></div>
+                    </div>
+
+                    <h4>Recordings</h4>
                     <p class="book-actions">
                         <button type="button" id="clipChoose" class="mini-btn" data-icon="mic">Choose recordings</button>
                         <input type="file" id="clipFiles" multiple hidden accept="audio/*,video/*,.mkv,.m4b,.opus,.flac">
                         <span id="clipFilesChosen" class="adv-hint"></span>
                     </p>
+                    <h4>The search</h4>
                     <div class="book-row">
                         <input type="text" id="clipName" maxlength="80" placeholder="Name of the voice" aria-label="Name of the voice">
                     </div>

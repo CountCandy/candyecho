@@ -241,16 +241,26 @@
         await window.CandyCast.save(main, rest, characterOf[main] || main);
     }));
 
-    $('clipsDelete').addEventListener('click', attempt(async () => {
-        const names = [...ticked];
-        const which = names.length === 1 ? `"${names[0]}"` : `these ${names.length} clips`;
-        if (!window.confirm(`Delete ${which}? This removes the .wav for good. Voice sets and chapters that use it will need another.`)) return;
+    // Asks first, naming what would go. True if it was done.
+    async function removeClips(names) {
+        const some = names.slice(0, 6).map((name) => `"${name}"`).join(', ')
+            + (names.length > 6 ? ` and ${names.length - 6} more` : '');
+        const question = names.length === 1 ? `Delete ${some}?` : `Delete ${names.length} clips?\n\n${some}`;
+        if (!window.confirm(`${question}\n\nThe .wav files are removed for good. Voice sets and chapters that use them will need others.`)) return false;
         for (const name of names) {
             await send(`/voices/${encodeURIComponent(name)}`, 'DELETE');
             removeVoice(name);
         }
         showToast(`${plural(names.length, 'clip')} deleted`, 'info');
-    }));
+        return true;
+    }
+
+    $('clipsDelete').addEventListener('click', attempt(() => removeClips([...ticked])));
+    $('clipsFind').addEventListener('click', () => {
+        window.CandyClips.choose(open === EVERYTHING ? '*' : open, shown().filter((name) => ticked.has(name)));
+        showTab('clips', 'clipsPanel');
+    });
+    window.CandyLibrary = { remove: removeClips };
 
     $('clipsAll').addEventListener('change', () => {
         for (const name of shown()) ($('clipsAll').checked ? ticked.add(name) : ticked.delete(name));

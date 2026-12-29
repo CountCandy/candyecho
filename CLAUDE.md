@@ -201,6 +201,8 @@ uv run pytest tests/test_model_store.py tests/test_engine_servers.py tests/test_
   Recording quality only decides which clips are worth auditioning.
 - **The user's ear decides.** The page must not show scores, or anything else that
   gives an option away, before a choice is made.
+- **Library clips are copied into the search, never changed.** `Search.library_voice`
+  says whether a clip is one of them as it stands; those are saved as a voice set.
 - Every trial uses the same lines and seeds, so that only the clips differ.
 - Its steps run on a worker thread and are resumable: save after each one, call
   `_report` often (it is also what notices a stop).

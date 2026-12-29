@@ -2057,6 +2057,23 @@ h3 {
     padding-block: 5px;
 }
 
+.library-tools > select {
+    flex: 0 1 280px;
+    width: auto;
+}
+
+#clipPicker {
+    margin-top: 4px;
+}
+
+#clipPicker .clip {
+    cursor: pointer;
+}
+
+#clipPickList {
+    max-height: 400px;
+}
+
 .library-list {
     max-height: 60vh;
     overflow-y: auto;

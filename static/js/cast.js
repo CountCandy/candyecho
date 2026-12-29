@@ -128,6 +128,6 @@
         document.dispatchEvent(new CustomEvent('candy:cast'));
     });
 
-    window.CandyCast = { fill, label, picker, save };
+    window.CandyCast = { fill, label, picker, save, reload: load };
     load().catch((error) => console.error('Could not load the voice sets:', error));
 })();

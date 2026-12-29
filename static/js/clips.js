@@ -63,6 +63,133 @@
         }, className);
     }
 
+    // ---- clips from the library --------------------------------------------
+
+    const TOO_SHORT = 4;                // seconds; the search leaves these out
+    const from = $('clipFrom');
+    const ticked = new Set();
+
+    // '' while nothing is chosen, 'c<name>' for a character, 'u' unsorted, '*' for all.
+    function offered() {
+        const wanted = $('clipFromSearch').value.trim().toLowerCase();
+        const whose = from.value;
+        if (!whose) return [];
+        return alpha(voices.filter((v) => (whose === '*' || (characterOf[v] || '') === (whose === 'u' ? '' : whose.slice(1)))
+            && v.toLowerCase().includes(wanted)));
+    }
+
+    function fillFrom() {
+        const now = from.value;
+        const count = (name) => voices.filter((v) => (characterOf[v] || '') === name).length;
+        const unsorted = count('');
+        from.replaceChildren(
+            new Option('Choose whose clips to use…', ''),
+            ...characters.filter(count).map((c) => new Option(`${c} (${count(c)})`, `c${c}`)),
+            ...(characters.length && unsorted ? [new Option(`Unsorted (${unsorted})`, 'u')] : []),
+            new Option(`All clips (${voices.length})`, '*'),
+        );
+        from.value = now;
+        if (!from.value) from.value = '';
+    }
+
+    function renderPicker() {
+        for (const name of ticked) if (!voices.includes(name)) ticked.delete(name);
+        const names = offered();
+        $('clipPicker').hidden = $('clipFromSearch').hidden = !from.value;
+        const rows = $('clipPickList');
+        const scrolled = rows.scrollTop;
+        rows.replaceChildren(...names.map((name) => {
+            const row = element('label', 'clip');
+            row.dataset.voice = name;
+            const tick = element('input');
+            tick.type = 'checkbox';
+            tick.checked = ticked.has(name);
+            tick.addEventListener('change', () => {
+                if (tick.checked) ticked.add(name);
+                else ticked.delete(name);
+                countTicks();
+            });
+            const seconds = durations[name];
+            const short = seconds != null && seconds < TOO_SHORT;
+            const play = button('', () => previewVoice(name), 'mini-btn icon-only');
+            play.title = 'Listen';
+            setIcon(play, 'play');
+            const remove = button('', () => window.CandyLibrary.remove([name]), 'mini-btn icon-only');
+            remove.title = 'Delete this .wav from the library';
+            setIcon(remove, 'trash');
+            row.append(tick, element('span', 'clip-name', name));
+            if (short) row.append(element('span', 'clip-of', `under ${TOO_SHORT} s, will be left out`));
+            row.append(element('span', 'voice-duration', fmtDuration(seconds)), play, remove);
+            return row;
+        }));
+        rows.scrollTop = scrolled;
+        if (from.value && !names.length) rows.append(element('p', 'library-empty', 'No clips there.'));
+        countTicks();
+    }
+
+    function countTicks() {
+        const names = offered();
+        const on = names.filter((name) => ticked.has(name));
+        for (const row of $('clipPickList').querySelectorAll('.clip')) {
+            row.classList.toggle('ticked', ticked.has(row.dataset.voice));
+        }
+        $('clipPickAll').checked = on.length > 0 && on.length === names.length;
+        $('clipPickAll').indeterminate = on.length > 0 && on.length < names.length;
+        $('clipPickCount').textContent = `${on.length} of ${names.length} ticked`;
+        $('clipDropTicked').hidden = !on.length;
+        // With nothing ticked, "the unticked" would be everything: not worth the risk.
+        $('clipDropRest').hidden = !on.length || on.length === names.length;
+    }
+
+    // Starts with everything ticked for one character, as they are all the same speaker.
+    function choose(whose, names) {
+        fillFrom();
+        from.value = whose === '*' ? '*' : whose ? `c${whose}` : 'u';
+        $('clipFromSearch').value = '';
+        ticked.clear();
+        for (const name of names) ticked.add(name);
+        if (characters.includes(whose)) $('clipName').value = whose;
+        renderPicker();
+    }
+
+    from.addEventListener('change', () => {
+        const character = from.value.startsWith('c') ? from.value.slice(1) : null;
+        $('clipFromSearch').value = '';
+        ticked.clear();
+        if (character) {
+            for (const name of offered()) ticked.add(name);
+            $('clipName').value = character;
+        }
+        renderPicker();
+    });
+    $('clipFromSearch').addEventListener('input', () => {
+        const names = offered();
+        for (const name of ticked) if (!names.includes(name)) ticked.delete(name);
+        renderPicker();
+    });
+    $('clipPickAll').addEventListener('change', () => {
+        for (const name of offered()) ($('clipPickAll').checked ? ticked.add(name) : ticked.delete(name));
+        renderPicker();
+    });
+    for (const [id, wanted] of [['clipDropTicked', true], ['clipDropRest', false]]) {
+        $(id).addEventListener('click', async () => {
+            try {
+                await window.CandyLibrary.remove(offered().filter((name) => ticked.has(name) === wanted));
+            } catch (error) {
+                showToast(error.message, 'error');
+            }
+        });
+    }
+    document.addEventListener('candy:library', () => { fillFrom(); renderPicker(); });
+    document.addEventListener('candy:preview', (event) => {
+        for (const row of $('clipPickList').querySelectorAll('.clip')) {
+            const on = row.dataset.voice === event.detail.voice;
+            setIcon(row.querySelector('button'), on ? 'pause' : 'play');
+            row.querySelector('button').classList.toggle('playing', on);
+        }
+    });
+    window.CandyClips = { choose };
+
     // ---- starting a search ------------------------------------------------
 
     function showFiles() {
@@ -84,8 +211,9 @@
 
     $('clipStart').addEventListener('click', async () => {
         const start = $('clipStart');
-        if (!files.length) {
-            showToast('Choose some recordings first', 'error');
+        const chosen = offered().filter((name) => ticked.has(name));
+        if (!files.length && !chosen.length) {
+            showToast('Tick some clips or choose some recordings first', 'error');
             return;
         }
         if (!$('clipName').value.trim()) {
@@ -94,16 +222,21 @@
         }
         const form = new FormData();
         for (const file of files) form.append('files', file);
+        for (const name of chosen) form.append('voices', name);
         form.append('name', $('clipName').value.trim());
         form.append('depth', $('clipThorough').checked ? 'thorough' : 'quick');
         form.append('lines', $('clipLines').value);
         start.disabled = true;
-        start.textContent = 'Uploading…';
+        start.textContent = files.length ? 'Uploading…' : 'Starting…';
         try {
             search = await requestJson('/clip-finder', { method: 'POST', body: form });
             files = [];
             $('clipName').value = '';
             showFiles();
+            from.value = '';
+            ticked.clear();
+            renderPicker();
+            $('clipSearchCard').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
             await loadList();
             render();
         } catch (error) {
@@ -184,6 +317,7 @@
         if (running) return;
         if (search.finalists.length) results.append(blindTest());
         if (search.clips.some((c) => c.transcript)) results.append(clipList());
+        if (search.sources.some((s) => s.voice && s.problem)) results.append(leftOut());
     }
 
     // ---- the blind test ---------------------------------------------------
@@ -225,14 +359,14 @@
             const row = element('tr', option === chosen ? 'chosen' : '');
             row.append(
                 element('td', '', `${LETTERS[n]}${option === chosen ? ' (yours)' : ''}${option.score === best ? ' (best measured)' : ''}`),
-                element('td', '', option.clips.length === 1 ? '1 clip' : `${option.clips.length} clips together`),
+                element('td', '', madeFrom(option.clips)),
                 element('td', '', `${(option.voice_match * 100).toFixed(1)}%`),
                 element('td', '', `${Math.min(100, option.word_error * 100).toFixed(1)}%`),
             );
             table.append(row);
         });
         box.append(table);
-        box.append(saveRow(() => chosen.clips, `Save ${LETTERS[options.indexOf(chosen)]} as a voice`));
+        box.append(saveRow(() => chosen.clips, `Save ${LETTERS[options.indexOf(chosen)]} as a voice${inLibrary(chosen.clips) ? ' set' : ''}`));
         const again = element('p', 'book-actions');
         again.append(element('span', 'muted', 'Changed your mind?'));
         options.forEach((option, n) => {
@@ -245,6 +379,41 @@
         return box;
     }
 
+    // Library clips that were no use, with the reason, so they can be cleared out.
+    function leftOut() {
+        const all = search.sources.filter((s) => s.voice && s.problem);
+        const box = element('details', 'clip-list fold');
+        box.append(element('summary', '', `${all.length} library clip${all.length === 1 ? '' : 's'} left out`));
+        for (const { voice, problem } of all) {
+            const row = element('div', 'clip-row');
+            row.append(element('span', 'job-chunk-text', voice), element('span', 'chapter-state', problem));
+            if (voices.includes(voice)) {
+                const play = playButton('', `/voices/${encodeURIComponent(voice)}/audio`, 'mini-btn icon-only');
+                play.title = 'Listen';
+                setIcon(play, 'play');
+                const remove = button('', async () => {
+                    if (await window.CandyLibrary.remove([voice])) remove.replaceWith('deleted');
+                }, 'mini-btn icon-only');
+                remove.title = 'Delete this .wav from the library';
+                setIcon(remove, 'trash');
+                row.append(play, remove);
+            } else row.append('deleted');
+            box.append(row);
+        }
+        return box;
+    }
+
+    // Clips that are in the library already become a voice set instead of copies.
+    const inLibrary = (ids) => ids.every((id) => {
+        const clip = search.clips.find((c) => c.id === id);
+        return clip && clip.voice && voices.includes(clip.voice);
+    });
+
+    function madeFrom(ids) {
+        if (inLibrary(ids)) return ids.map((id) => search.clips.find((c) => c.id === id).voice).join(' + ');
+        return ids.length === 1 ? '1 clip' : `${ids.length} clips together`;
+    }
+
     function saveRow(clipIds, label) {
         const row = element('p', 'book-actions');
         const name = element('input', 'chapter-title clip-save-name');
@@ -255,9 +424,14 @@
         const save = button(label, async () => {
             const clips = clipIds();
             if (!clips.length) throw new Error('Tick at least one clip');
-            const { voices: made } = await post(url('/save'), { name: name.value.trim(), clips });
+            const { voices: made, voice_set: set } = await post(url('/save'), { name: name.value.trim(), clips });
             made.forEach(addVoice);
+            if (set) await window.CandyCast.reload();
             if (window.CandyEngines) window.CandyEngines.useVoices(search.engine, made);
+            if (set) {
+                showToast(`Voice set '${name.value.trim()}' is saved and in the side column. Give it to chapters on the Books tab`, 'success');
+                return;
+            }
             showToast(`'${made[0]}' is saved and selected${made.length > 1 ? `, with ${made.length - 1} extra clip${made.length > 2 ? 's' : ''}` : ''}`, 'success');
         });
         setIcon(save, 'save');
@@ -269,7 +443,7 @@
 
     function clipList() {
         const box = element('details', 'clip-list fold');
-        box.append(element('summary', '', `The best ${search.clips.length} clips it cut`));
+        box.append(element('summary', '', `The best ${search.clips.length} clips`));
         const ticked = new Set();
         for (const clip of search.clips) {
             if (!clip.transcript) continue;
@@ -278,10 +452,11 @@
             tick.type = 'checkbox';
             tick.setAttribute('aria-label', `Choose clip ${clip.id}`);
             tick.addEventListener('change', () => (tick.checked ? ticked.add(clip.id) : ticked.delete(clip.id)));
-            const text = element('span', 'job-chunk-text', clip.transcript);
+            const text = element('span', 'job-chunk-text', clip.voice ? `${clip.voice}: ${clip.transcript}` : clip.transcript);
             text.title = `${clip.source}, ${formatTime(clip.start)}\n\n${clip.transcript}`;
             const facts = element('span', 'chapter-state', `${clip.seconds.toFixed(0)} s · recording ${(clip.score * 100).toFixed(0)}`
-                + (clip.solo != null ? ` · clone ${(clip.solo * 100).toFixed(1)}` : ''));
+                // Not before the blind test: it would give the options away.
+                + (clip.solo != null && (search.choice || !search.finalists.length) ? ` · clone ${(clip.solo * 100).toFixed(1)}` : ''));
             facts.title = 'Recording: how clean the clip is, out of 100. Clone: how the engine did with it alone.';
             const play = playButton('', url(`/clips/${clip.id}/audio`), 'mini-btn icon-only');
             play.title = 'Play this clip';
