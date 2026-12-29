@@ -1,6 +1,5 @@
-# LongEcho: Long-form audio generation with Echo-TTS
 """
-LongEcho package for generating long-form audio using Echo-TTS.
+CandyEcho: long-form audio generation with Echo-TTS.
 
 This package provides:
 - Text segmentation for chunking long text
@@ -77,7 +76,7 @@ __all__ = [
     "AudioGenerator",
 ]
 
-# Lazy imports for modules that depend on external 'inference' package (PEP 562)
+# Imported on first use (PEP 562): these pull in torch and the vendored model code.
 _lazy_imports = {
     "VoiceManager": ".voice_manager",
     "AudioGenerator": ".audio_generator",
@@ -85,7 +84,7 @@ _lazy_imports = {
 
 
 def __getattr__(name: str):
-    """Lazily import VoiceManager and AudioGenerator to defer 'inference' dependency."""
+    """Resolve the lazy exports above."""
     if name in _lazy_imports:
         import importlib
 

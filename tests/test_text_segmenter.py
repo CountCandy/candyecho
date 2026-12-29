@@ -134,3 +134,8 @@ def test_closing_quote_stays_with_its_sentence():
 ])
 def test_line_breaks_become_pauses(text, expected):
     assert segment_text(text) == [expected]
+
+
+@pytest.mark.parametrize("text", ["", "  \n ", "...", "\n\n---\n"])
+def test_nothing_speakable_gives_no_chunks(text):
+    assert segment_text(text) == []

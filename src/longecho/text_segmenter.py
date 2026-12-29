@@ -3,8 +3,6 @@ from typing import List
 
 # Constants based on design
 # Realistic speech rate: ~130 WPM = ~13 chars/second
-CHARS_PER_SECOND = 13
-TARGET_DURATION_SECONDS = 10
 # Larger chunks for more natural speech flow
 # Max ~220 chars = ~17s = ~375 latents, under MAX_CONTINUATION_LATENTS (400)
 # Leaves ~265 latents for new generation (minimum needed is ~240)
@@ -113,7 +111,7 @@ def segment_text(text: str) -> List[str]:
     """
     Segment text into chunks suitable for Echo-TTS generation.
 
-    Each chunk targets 20-25 seconds of audio (~240-390 chars at 13 chars/sec).
+    Each chunk is 160-220 characters, about 12-17 seconds of audio.
     Splits at sentence boundaries when possible, falls back to clauses,
     then hard cuts if necessary.
 
@@ -121,11 +119,15 @@ def segment_text(text: str) -> List[str]:
         text: Input text to segment
 
     Returns:
-        List of text chunks
+        List of text chunks, empty if there is nothing speakable
     """
     # Normalize text to match Echo-TTS's preprocessing
     # This ensures accurate character counting and proper chunk boundaries
     text = _normalize_text(text)
+
+    # Nothing but punctuation: there is no speech in it to generate.
+    if not any(ch.isalnum() for ch in text):
+        return []
 
     if len(text) <= MAX_CHUNK_SIZE:
         return [text]

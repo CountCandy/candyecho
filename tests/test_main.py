@@ -7,24 +7,17 @@ the application on startup without using the deprecated @app.on_event decorator.
 import pytest
 from fastapi.testclient import TestClient
 from unittest.mock import Mock, patch
-import sys
 
 
 @pytest.fixture
-def mock_dependencies():
+def mock_dependencies(tmp_path, monkeypatch):
     """Mock all heavy dependencies for faster testing"""
-    # Mock the inference module
-    mock_inference = Mock()
+    # Never write batches into the checkout.
+    monkeypatch.setenv("CANDYECHO_JOBS_DIR", str(tmp_path / "jobs"))
+
     mock_model = Mock()
     mock_fish_ae = Mock()
     mock_pca_state = Mock()
-
-    mock_inference.load_model_from_hf = Mock(return_value=mock_model)
-    mock_inference.load_fish_ae_from_hf = Mock(return_value=mock_fish_ae)
-    mock_inference.load_pca_state_from_hf = Mock(return_value=mock_pca_state)
-
-    sys.modules['inference'] = mock_inference
-    sys.modules['inference_blockwise'] = Mock()
 
     # Mock VoiceManager
     mock_voice_manager_class = Mock()
@@ -120,7 +113,8 @@ def test_generate_validation_empty_text(mock_dependencies):
 
 def test_generate_validation_text_too_long(mock_dependencies):
     """Test that generate endpoint rejects text longer than max_length"""
-    from longecho.main import MAX_TEXT_CHARS, app
+    from longecho.main import app
+    from longecho.schemas import MAX_TEXT_CHARS
 
     with TestClient(app) as client:
         long_text = "a" * (MAX_TEXT_CHARS + 1)
@@ -162,7 +156,7 @@ def test_generate_validation_valid_inputs(mock_dependencies):
     mock_audio_generator.generate_long_audio.return_value = iter([mock_audio_tensor])
 
     # Mock segment_text to return a single chunk
-    with patch('longecho.main.segment_text', return_value=["Hello world"]):
+    with patch('longecho.generation.segment_text', return_value=["Hello world"]):
         with TestClient(app) as client:
             response = client.post("/generate", json={"text": "Hello world", "voice": "voice1"})
             # SSE endpoint should return 200 for successful stream initiation
@@ -191,7 +185,7 @@ def test_generate_validation_max_length_boundary(mock_dependencies):
     test_text = "This is a test sentence. " * 200  # ~5000 characters
 
     # Mock segment_text to return a single chunk
-    with patch('longecho.main.segment_text', return_value=[test_text[:100]]):
+    with patch('longecho.generation.segment_text', return_value=[test_text[:100]]):
         with TestClient(app) as client:
             response = client.post("/generate", json={"text": test_text, "voice": "voice1"})
             # Should accept text below max length
@@ -231,7 +225,7 @@ def test_generate_with_normalization_level_moderate(mock_dependencies):
     mock_audio_tensor = torch.randn(1, 1, 44100)
     mock_audio_generator.generate_long_audio.return_value = iter([mock_audio_tensor])
 
-    with patch('longecho.main.segment_text', return_value=["Hello world"]):
+    with patch('longecho.generation.segment_text', return_value=["Hello world"]):
         with TestClient(app) as client:
             response = client.post("/generate", json={
                 "text": "Hello world",
@@ -257,7 +251,7 @@ def test_generate_with_normalization_level_full(mock_dependencies):
     mock_audio_tensor = torch.randn(1, 1, 44100)
     mock_audio_generator.generate_long_audio.return_value = iter([mock_audio_tensor])
 
-    with patch('longecho.main.segment_text', return_value=["Hello world"]):
+    with patch('longecho.generation.segment_text', return_value=["Hello world"]):
         with TestClient(app) as client:
             response = client.post("/generate", json={
                 "text": "Hello world",
@@ -304,7 +298,7 @@ def test_generate_normalizes_text_before_segmentation(mock_dependencies):
         captured_text.append(text)
         return [text]
 
-    with patch('longecho.main.segment_text', side_effect=capture_segment_text):
+    with patch('longecho.generation.segment_text', side_effect=capture_segment_text):
         with TestClient(app) as client:
             # Input with currency that should be normalized
             response = client.post("/generate", json={
@@ -617,7 +611,7 @@ def test_generate_forwards_advanced_params(mock_dependencies):
 
     ag.generate_long_audio.return_value = (5, _one_chunk())
 
-    with patch('longecho.main.segment_text', return_value=["Hello"]):
+    with patch('longecho.generation.segment_text', return_value=["Hello"]):
         with TestClient(app) as client:
             resp = client.post("/generate", json={
                 "text": "Hello", "voice": "voice1",
@@ -674,7 +668,7 @@ def test_openai_speech_returns_audio(mock_dependencies):
 
     ag.generate_long_audio.return_value = (0, _one_chunk())
 
-    with patch('longecho.main.segment_text', return_value=["Hello world"]):
+    with patch('longecho.generation.segment_text', return_value=["Hello world"]):
         with TestClient(app) as client:
             resp = client.post("/v1/audio/speech", json={"input": "Hello world", "voice": "voice1"})
             assert resp.status_code == 200
@@ -697,21 +691,21 @@ def test_openai_speech_voice_not_found(mock_dependencies):
 def test_normalize_audio_tensor_scales_quiet_audio():
     """Volume normalization boosts quiet audio without clipping."""
     import torch
-    from longecho.main import _normalize_audio_tensor
+    from longecho.audio_output import normalize_audio
 
     quiet = torch.full((1, 1000), 0.01)
-    out = _normalize_audio_tensor(quiet)
+    out = normalize_audio(quiet)
     assert out.abs().max() <= 0.99 + 1e-6
     assert float(out.abs().mean()) > float(quiet.abs().mean())  # got louder
 
     silence = torch.zeros(1, 1000)
-    assert torch.equal(_normalize_audio_tensor(silence), silence)  # silence untouched
+    assert torch.equal(normalize_audio(silence), silence)  # silence untouched
 
 
 def test_clean_audio_tensor_reduces_noise_floor():
     """Cleanup attenuates quiet hiss while preserving loud speech; stays finite/in-range."""
     import torch
-    from longecho.main import _clean_audio_tensor
+    from longecho.audio_output import clean_audio
 
     sr = 44100
     torch.manual_seed(0)
@@ -719,7 +713,7 @@ def test_clean_audio_tensor_reduces_noise_floor():
     loud = torch.sin(2 * torch.pi * 220 * torch.arange(sr // 2) / sr).unsqueeze(0) * 0.5
     sig = torch.cat([quiet, loud], dim=-1)
 
-    out = _clean_audio_tensor(sig, sr)
+    out = clean_audio(sig, sr)
     assert out.shape == sig.shape
     assert bool(torch.isfinite(out).all())
     assert float(out.abs().max()) <= 1.0
@@ -734,9 +728,9 @@ def test_clean_audio_tensor_reduces_noise_floor():
 def test_clean_audio_tensor_handles_silence():
     """Silence doesn't produce NaNs or blow up."""
     import torch
-    from longecho.main import _clean_audio_tensor
+    from longecho.audio_output import clean_audio
 
-    out = _clean_audio_tensor(torch.zeros(1, 2000))
+    out = clean_audio(torch.zeros(1, 2000))
     assert out.shape == (1, 2000)
     assert bool(torch.isfinite(out).all())
 
@@ -923,7 +917,7 @@ def test_generate_applies_cleaning_before_segmentation(mock_dependencies):
 
     ag.generate_long_audio.return_value = (1, _one_chunk())
 
-    with patch('longecho.main.segment_text', return_value=["chunk"]) as seg:
+    with patch('longecho.generation.segment_text', return_value=["chunk"]) as seg:
         with TestClient(app) as client:
             resp = client.post("/generate", json={
                 "text": SPLIT_PAGE_TEXT,
@@ -954,7 +948,7 @@ def test_generate_without_cleaning_block_is_unchanged(mock_dependencies):
 
     ag.generate_long_audio.return_value = (1, _one_chunk())
 
-    with patch('longecho.main.segment_text', return_value=["chunk"]) as seg:
+    with patch('longecho.generation.segment_text', return_value=["chunk"]) as seg:
         with TestClient(app) as client:
             resp = client.post("/generate", json={
                 "text": SPLIT_PAGE_TEXT, "voice": "voice1",
@@ -981,7 +975,7 @@ def test_generate_cleaning_can_be_disabled(mock_dependencies):
 
     ag.generate_long_audio.return_value = (1, _one_chunk())
 
-    with patch('longecho.main.segment_text', return_value=["chunk"]) as seg:
+    with patch('longecho.generation.segment_text', return_value=["chunk"]) as seg:
         with TestClient(app) as client:
             resp = client.post("/generate", json={
                 "text": SPLIT_PAGE_TEXT,
@@ -1023,7 +1017,7 @@ def test_generate_persists_a_job(mock_dependencies, tmp_path, monkeypatch):
 
     ag.generate_long_audio.return_value = (1, _chunks())
 
-    with patch('longecho.main.segment_text', return_value=["one", "two"]):
+    with patch('longecho.generation.segment_text', return_value=["one", "two"]):
         with TestClient(main_module.app) as client:
             resp = client.post("/generate", json={"text": "hello", "voice": "voice1"})
             assert resp.status_code == 200
@@ -1057,7 +1051,7 @@ def test_progress_events_carry_an_eta(mock_dependencies, tmp_path, monkeypatch):
 
     ag.generate_long_audio.return_value = (1, _chunks())
 
-    with patch('longecho.main.segment_text', return_value=["a", "b", "c"]):
+    with patch('longecho.generation.segment_text', return_value=["a", "b", "c"]):
         with TestClient(main_module.app) as client:
             body = client.post("/generate", json={"text": "hi", "voice": "voice1"}).text
 
@@ -1165,7 +1159,7 @@ def test_resume_continues_from_the_first_pending_chunk(mock_dependencies, tmp_pa
         job = manager.create(["chunk one", "chunk two"], voice="voice1")
         manager.record_chunk(job, 0, b"RIFF", duration=3.0)
 
-        with patch('longecho.main._load_chunk_audio', return_value=torch.randn(1, 1, 44100)):
+        with patch('longecho.generation.load_chunk_audio', return_value=torch.randn(1, 1, 44100)):
             resp = client.post(f"/jobs/{job.id}/resume")
             assert resp.status_code == 200
 
@@ -1177,16 +1171,16 @@ def test_resume_continues_from_the_first_pending_chunk(mock_dependencies, tmp_pa
 
 def _tone_wav(seconds=0.5):
     import torch
-    from longecho.main import _chunk_to_wav_bytes
+    from longecho.audio_output import chunk_to_wav_bytes
 
-    return _chunk_to_wav_bytes(torch.full((1, 1, int(44100 * seconds)), 0.25))
+    return chunk_to_wav_bytes(torch.full((1, 1, int(44100 * seconds)), 0.25))
 
 
 def test_import_and_generate_share_one_length_limit(mock_dependencies):
     """A file that loads must also be accepted by /generate."""
-    from longecho.main import CleanTextRequest, GenerateRequest
+    from longecho.schemas import CleanTextRequest, GenerateRequest
 
-    with patch("longecho.main.MAX_TEXT_CHARS", 100):
+    with patch("longecho.routes.text.MAX_TEXT_CHARS", 100):
         from longecho.main import app
         with TestClient(app) as client:
             resp = client.post("/extract-text", files={"file": ("b.txt", b"a" * 101)})
@@ -1208,7 +1202,7 @@ def test_job_audio_joins_chunks(mock_dependencies, tmp_path, monkeypatch, have_f
     if have_ffmpeg and not shutil.which("ffmpeg"):
         pytest.skip("ffmpeg command not installed")
     if not have_ffmpeg:
-        monkeypatch.setattr("longecho.main.shutil.which", lambda _name: None)
+        monkeypatch.setattr("longecho.audio_output.shutil.which", lambda _name: None)
     # A quote in the path must not break FFmpeg's list file.
     main_module, _ = _job_app(tmp_path / "it's here", monkeypatch)
 
@@ -1248,8 +1242,8 @@ def test_resume_keeps_the_verify_threshold(mock_dependencies, tmp_path, monkeypa
             yield torch.randn(1, 1, 4410)
 
     selector = Mock(transcribers=[], speaker_similarity=None)
-    with patch('longecho.main.get_selector', return_value=selector) as get_selector, \
-         patch('longecho.main.segment_text', return_value=["one", "two"]):
+    with patch('longecho.take_verification.get_selector', return_value=selector) as get_selector, \
+         patch('longecho.generation.segment_text', return_value=["one", "two"]):
         with TestClient(main_module.app) as client:
             client.post("/generate", json={
                 "text": "hi", "voice": "voice1", "verify": True, "verify_threshold": 0.03,
@@ -1267,23 +1261,22 @@ def test_disconnect_does_not_leave_a_job_running(tmp_path, consumed, status):
     import asyncio
     import torch
     from longecho.job_manager import JobManager
-    from longecho.main import _stream_chunks
+    from longecho.generation import run_job
 
     manager = JobManager(root=tmp_path)
     job = manager.create(["one", "two"], voice="v")
     generator = Mock()
     generator.generate_long_audio.return_value = (1, (torch.zeros(1, 1, 441) for _ in range(2)))
+    voices = Mock()
+    voices.get_voice.return_value = (None, None)
 
     async def run():
-        stream = _stream_chunks(
-            audio_generator=generator, job=job, job_manager=manager,
-            speaker_latent=None, speaker_mask=None, seed=0, gen_params={},
-            selector=None, speaker_audio=None, num_candidates=1, max_rounds=1,
-            normalize_volume=False, clean_audio=False,
+        stream = run_job(
+            job, job_manager=manager, audio_generator=generator, voice_manager=voices,
         )
         seen = 0
         async for event in stream:
-            seen += '"chunk"' in event
+            seen += event["type"] == "chunk"
             if seen == consumed:
                 break
         await stream.aclose()
@@ -1299,3 +1292,15 @@ def test_startup_marks_crashed_jobs_as_stopped(mock_dependencies, tmp_path, monk
     with TestClient(main_module.app):
         pass
     assert manager.load(job.id).status == "stopped"
+
+
+def test_generate_reports_text_with_nothing_to_say(mock_dependencies, tmp_path):
+    """Cleaning can remove everything; that must not generate noise or a job."""
+    from longecho.main import app
+
+    mock_dependencies['voice_manager'].get_voice_names.return_value = ["voice1"]
+    with TestClient(app) as client:
+        body = client.post("/generate", json={"text": " ... ", "voice": "voice1"}).text
+        assert client.get("/jobs").json()["jobs"] == []
+    assert "nothing left to speak" in body
+    mock_dependencies['audio_generator'].generate_long_audio.assert_not_called()

@@ -294,6 +294,15 @@
     </div>
 
     <script src="/static/lamejs.min.js"></script>
-    <script src="/static/app.js"></script>
+    <!-- Plain scripts sharing one scope: core first, main last. -->
+    <script src="/static/js/core.js"></script>
+    <script src="/static/js/progress.js"></script>
+    <script src="/static/js/voices.js"></script>
+    <script src="/static/js/text.js"></script>
+    <script src="/static/js/settings.js"></script>
+    <script src="/static/js/player.js"></script>
+    <script src="/static/js/generate.js"></script>
+    <script src="/static/js/jobs.js"></script>
+    <script src="/static/js/main.js"></script>
 </body>
 </html>

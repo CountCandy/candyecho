@@ -475,13 +475,13 @@ class AudioGenerator:
         logger.debug(f"  Latent shape: {latent_out.shape}")
 
         # Decode to audio
-        logger.debug(f"  [3/4] Decoding latents to audio...")
+        logger.debug("  [3/4] Decoding latents to audio...")
         t0 = time.time()
         audio_out = ae_decode(self.fish_ae, self.pca_state, latent_out)
         logger.debug(f"  [3/4] Audio decoded in {time.time() - t0:.2f}s")
         logger.debug(f"  Audio shape before crop: {audio_out.shape}")
 
-        logger.debug(f"  [4/4] Cropping audio...")
+        logger.debug("  [4/4] Cropping audio...")
         logger.debug(f"  Audio shape before crop: {audio_out.shape} = {audio_out.shape[-1] / 44100:.2f}s")
         logger.debug(f"  Latent shape: {latent_out.shape}")
 

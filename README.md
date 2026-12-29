@@ -45,7 +45,7 @@ Download a **shared FFmpeg 8** build — the `ffmpeg-n8.x-latest-win64-gpl-share
 > - **FFmpeg 9 is too new.** `git-master` / FFmpeg 9 builds ship `avutil-61.dll`, which torchcodec 0.11 can't load. Verify with `ffmpeg -version`: you want `libavutil 60.x` (or 56–59), **not** 61.
 > - **Static builds don't work.** The default / "essentials" / "full" builds (and `winget install ffmpeg`) are static (`ffmpeg.exe` only, no DLLs). You need the *shared* build.
 >
-> LongEcho adds FFmpeg's `bin` from your PATH to the DLL search at startup (Python 3.8+ no longer searches PATH for a DLL's dependencies), so having the shared build on PATH is enough — no need to copy DLLs.
+> CandyEcho adds FFmpeg's `bin` from your PATH to the DLL search at startup (Python 3.8+ no longer searches PATH for a DLL's dependencies), so having the shared build on PATH is enough — no need to copy DLLs.
 
 ### 2. Add Voice Samples
 
@@ -408,28 +408,39 @@ marginal — a single run of a diffusion model is a noisy sample.
 ### Project Structure
 
 ```
-longecho/
-├── src/
-│   └── longecho/
-│       ├── __init__.py
-│       ├── main.py              # FastAPI server
-│       ├── text_cleaner.py      # Textbook/page-extract cleaning
-│       ├── text_extractor.py    # .txt / .epub import
-│       ├── text_normalizer.py   # TTS text preprocessing
-│       ├── text_segmenter.py    # Text chunking
-│       ├── voice_manager.py     # Voice preprocessing & caching
-│       ├── audio_generator.py   # Audio generation with continuation
-│       ├── file_watcher.py      # Voice file auto-detection
-│       ├── voice_event_broadcaster.py  # SSE voice events
-│       └── _vendor/
-│           └── echo_tts/        # Vendored Echo-TTS inference code
-├── voice_library/               # Voice .wav files (user-provided)
+candyecho/
+├── src/longecho/
+│   ├── main.py                    # App startup and the web page
+│   ├── routes/                    # HTTP endpoints
+│   │   ├── voices.py              #   voice library
+│   │   ├── text.py                #   file import, cleaning preview
+│   │   ├── generate.py            #   start, resume, stop (streaming)
+│   │   ├── jobs.py                #   saved batches, downloads, subtitles
+│   │   └── openai_api.py          #   OpenAI-compatible API
+│   ├── schemas.py                 # Request bodies
+│   ├── generation.py              # Runs a job from text to audio on disk
+│   ├── audio_generator.py         # Chunk generation with continuation
+│   ├── audio_output.py            # Loudness, noise cleanup, encoding, joining
+│   ├── job_manager.py             # Saved batches on disk, time estimates
+│   ├── subtitles.py               # SRT / VTT
+│   ├── take_verification.py       # Loads the best-of-N checking models
+│   ├── transcript_verifier.py     # Scores takes against the text
+│   ├── text_extractor.py          # .txt / .epub import
+│   ├── text_cleaner.py            # Textbook/page-extract cleaning
+│   ├── text_normalizer.py         # TTS text preprocessing
+│   ├── text_segmenter.py          # Text chunking
+│   ├── voice_manager.py           # Voice preprocessing & caching
+│   ├── file_watcher.py            # Voice file auto-detection
+│   ├── voice_event_broadcaster.py # Live voice events
+│   └── _vendor/echo_tts/          # Vendored Echo-TTS inference code
 ├── static/
-│   ├── index.html               # Web UI
-│   ├── style.css                # Styles
-│   ├── app.js                   # Client-side logic
-│   └── lamejs.min.js            # Vendored MP3 encoder
-├── tests/                       # Test suite
+│   ├── index.html, style.css      # Web UI
+│   ├── js/                        # Client-side logic, one file per panel
+│   └── lamejs.min.js              # Vendored MP3 encoder
+├── scripts/ab_quality.py          # Quality measurements
+├── voice_library/                 # Voice .wav files (user-provided)
+├── jobs/                          # Saved batches (created when needed)
+├── tests/                         # Test suite
 └── pyproject.toml
 ```
 

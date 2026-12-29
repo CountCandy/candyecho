@@ -61,6 +61,28 @@ _ST_ADDRESS = re.compile(
 )
 
 
+def int_to_words(num: int) -> str:
+    """Spell out a non-negative integer."""
+    ones = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine',
+            'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen',
+            'seventeen', 'eighteen', 'nineteen']
+    tens = ['', '', 'twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety']
+
+    if num < 20:
+        return ones[num]
+    if num < 100:
+        head, rest = tens[num // 10], num % 10
+    else:
+        for scale, name in (
+            (10 ** 12, 'trillion'), (10 ** 9, 'billion'), (10 ** 6, 'million'),
+            (1000, 'thousand'), (100, 'hundred'),
+        ):
+            if num >= scale:
+                break
+        head, rest = f"{int_to_words(num // scale)} {name}", num % scale
+    return f"{head} {int_to_words(rest)}" if rest else head
+
+
 class TextNormalizer:
     """
     Text normalizer for TTS preprocessing.
@@ -277,31 +299,10 @@ class TextNormalizer:
             return match.group(0)
         if num >= 10 ** 15:
             return match.group(0)
-        words = self._int_to_words(num)
+        words = int_to_words(num)
         if decimals:
-            words += " point " + " ".join(self._int_to_words(int(d)) for d in decimals)
+            words += " point " + " ".join(int_to_words(int(d)) for d in decimals)
         return words
-
-    def _int_to_words(self, num: int) -> str:
-        """Convert a non-negative integer below 10**15 to words."""
-        ones = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine',
-                'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen',
-                'seventeen', 'eighteen', 'nineteen']
-        tens = ['', '', 'twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety']
-
-        if num < 20:
-            return ones[num]
-        if num < 100:
-            head, rest = tens[num // 10], num % 10
-        else:
-            for scale, name in (
-                (10 ** 12, 'trillion'), (10 ** 9, 'billion'), (10 ** 6, 'million'),
-                (1000, 'thousand'), (100, 'hundred'),
-            ):
-                if num >= scale:
-                    break
-            head, rest = f"{self._int_to_words(num // scale)} {name}", num % scale
-        return f"{head} {self._int_to_words(rest)}" if rest else head
 
     def _strip_parentheses(self, text: str) -> str:
         """

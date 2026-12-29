@@ -7,7 +7,6 @@ from longecho.job_manager import (
     STATUS_COMPLETE,
     STATUS_RUNNING,
     EtaTracker,
-    Job,
     JobManager,
     estimate_remaining,
 )

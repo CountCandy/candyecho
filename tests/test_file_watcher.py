@@ -1,8 +1,7 @@
 import pytest
 import asyncio
 import time
-from pathlib import Path
-from unittest.mock import Mock, AsyncMock
+from unittest.mock import AsyncMock
 from longecho.file_watcher import FileWatcher
 
 

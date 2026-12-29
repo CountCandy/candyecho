@@ -1,4 +1,6 @@
-# LongEcho - Agent Guidelines
+# CandyEcho - Agent Guidelines
+
+The product is called CandyEcho; the Python package is still `longecho`.
 
 ## Running Commands
 
@@ -45,8 +47,18 @@ from echo_tts import load_model_from_hf
 
 ```
 src/longecho/
-├── main.py                     # FastAPI server, model loading
+├── main.py                     # App startup (lifespan), web page, router wiring
+├── routes/                     # HTTP endpoints: voices, text, generate, jobs, openai_api
+├── dependencies.py             # FastAPI dependencies (objects on app.state)
+├── schemas.py                  # Request bodies, MAX_TEXT_CHARS
+├── sse.py                      # Server-sent event formatting
+├── generation.py               # run_job: text chunks -> audio on disk, as dict events (no HTTP)
 ├── audio_generator.py          # Chunk generation with context
+├── audio_output.py             # Loudness, noise cleanup, encoding, joining chunks
+├── job_manager.py              # Saved batches on disk (stdlib only), ETA
+├── subtitles.py                # SRT / VTT (stdlib only)
+├── take_verification.py        # Best-of-N model configuration and loading
+├── transcript_verifier.py      # Best-of-N scoring
 ├── voice_manager.py            # Voice preprocessing & caching
 ├── file_watcher.py             # voice_library/ auto-detection
 ├── voice_event_broadcaster.py  # SSE voice events
@@ -55,6 +67,9 @@ src/longecho/
 ├── text_normalizer.py          # Currency, abbreviations, etc.
 ├── text_segmenter.py           # Text chunking logic
 └── _vendor/echo_tts/           # Vendored inference code (don't modify unless necessary)
+
+static/js/                      # Plain scripts sharing one global scope, no build step.
+                                # index.html loads core.js first and main.js last.
 ```
 
 ## Text Pipeline
@@ -68,7 +83,8 @@ extract → clean → normalize → segment → generate
 `text_cleaner` must run before `text_segmenter`, because the segmenter turns a
 single newline into a comma and a blank line into a period. Page furniture left
 in place is therefore *spoken*, and a sentence split across a page break is
-severed permanently. `text_cleaner` and `text_normalizer` are stdlib-only and
+severed permanently. `text_normalizer` must keep line breaks, or those pauses
+never happen. `text_cleaner` and `text_normalizer` are stdlib-only and
 import no torch, so they can be tested without the CUDA stack:
 
 ```bash
@@ -80,6 +96,7 @@ uv run pytest tests/test_text_cleaner.py tests/test_text_normalizer.py tests/tes
 - Tests are in `tests/` directory
 - Use `uv run pytest -v` for verbose output
 - Tests mock the heavy ML components - they don't require GPU
+- Patch names where they are used, e.g. `longecho.generation.segment_text`
 
 ## Voice Library
 

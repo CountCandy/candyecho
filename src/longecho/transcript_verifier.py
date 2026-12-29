@@ -29,19 +29,18 @@ Design notes:
   every candidate equally and cancels out when comparing them. Only the escalate
   threshold reads the absolute value, which is why it is generous by default.
 
-The ASR backends need ``transformers``; install with the ``verify`` extra. Torch
-is imported lazily so the scoring logic below is pure standard library: it can
-be unit-tested without the CUDA stack or any model weights.
+The ASR backends need ``transformers``, a normal dependency. Torch is imported
+lazily so the scoring logic below is pure standard library: it can be unit-tested
+without the CUDA stack or any model weights.
 """
 from __future__ import annotations
 
 import logging
 import re
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Protocol, Sequence
+from typing import Any, Protocol, Sequence
 
-if TYPE_CHECKING:  # pragma: no cover
-    import torch
+from .text_normalizer import int_to_words
 
 logger = logging.getLogger(__name__)
 
@@ -98,41 +97,11 @@ _WHITESPACE = re.compile(r"\s+")
 # are dropped from both sides so a take is not punished for a natural "uh".
 _FILLERS = frozenset({"uh", "um", "erm", "mm", "hmm", "ah", "eh", "er"})
 
-_ONES = [
-    "zero", "one", "two", "three", "four", "five", "six", "seven", "eight",
-    "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen",
-    "sixteen", "seventeen", "eighteen", "nineteen",
-]
-_TENS = ["", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"]
-_SCALES = [(1_000_000_000, "billion"), (1_000_000, "million"), (1_000, "thousand")]
-
-
-def _int_to_words(num: int) -> str:
-    """Spell an integer so both sides of a comparison agree on number wording."""
-    if num < 0:
-        return "minus " + _int_to_words(-num)
-    if num < 20:
-        return _ONES[num]
-    if num < 100:
-        rest = num % 10
-        return _TENS[num // 10] + (" " + _ONES[rest] if rest else "")
-    if num < 1000:
-        rest = num % 100
-        return _ONES[num // 100] + " hundred" + (" " + _int_to_words(rest) if rest else "")
-    for scale, name in _SCALES:
-        if num >= scale:
-            rest = num % scale
-            return _int_to_words(num // scale) + f" {name}" + (
-                " " + _int_to_words(rest) if rest else ""
-            )
-    return str(num)
-
-
 def _expand_numbers(text: str) -> str:
     def repl(m: re.Match) -> str:
         digits = m.group(0).replace(",", "")
         try:
-            return _int_to_words(int(digits))
+            return int_to_words(int(digits))
         except (ValueError, IndexError):
             return m.group(0)
 
