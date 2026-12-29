@@ -169,6 +169,9 @@ function updateSelectedIndicator() {
     if (favSection) favSection.classList.toggle('active-section', hasSel && inFav);
     if (otherSection) otherSection.classList.toggle('active-section', hasSel && !inFav);
     if (otherPicker) otherPicker.classList.toggle('active', hasSel && !inFav);
+    // Lets engines.js show the right reference transcript.
+    document.body.dataset.voice = hasSel ? selectedVoice : '';
+    document.dispatchEvent(new CustomEvent('candy:voice', { detail: { voice: hasSel ? selectedVoice : null } }));
 }
 
 function selectVoice(name) {

@@ -139,3 +139,16 @@ def test_line_breaks_become_pauses(text, expected):
 @pytest.mark.parametrize("text", ["", "  \n ", "...", "\n\n---\n"])
 def test_nothing_speakable_gives_no_chunks(text):
     assert segment_text(text) == []
+
+
+def test_larger_chunk_limits_keep_short_passages_whole():
+    """Engines without Echo's 30-second cap pass bigger limits."""
+    from longecho.text_segmenter import segment_text
+
+    text = "This is one sentence of a short piece of dialogue. " * 8  # ~410 chars
+    assert len(segment_text(text)) > 1
+    assert len(segment_text(text, max_chunk=700, min_chunk=450)) == 1
+    long_text = text * 4
+    chunks = segment_text(long_text, max_chunk=700, min_chunk=450)
+    assert all(len(c) <= 700 for c in chunks)
+    assert all(len(c) >= 450 for c in chunks[:-1])

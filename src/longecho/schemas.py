@@ -3,11 +3,14 @@ import logging
 
 from pydantic import BaseModel, Field
 
-from .take_verification import DEFAULT_VERIFY_THRESHOLD
+from .engines import ECHO_KEY, Engine
+from .tag_enhancer import MAX_GUIDANCE_CHARS
 from .text_cleaner import clean_text
 from .text_normalizer import NormalizationLevel
 
 logger = logging.getLogger(__name__)
+
+DEFAULT_VERIFY_THRESHOLD = 0.10
 
 # Longest text accepted for import, cleaning preview and generation alike, so a
 # book that loads is a book that generates. Roughly 100 hours of audio.
@@ -81,9 +84,29 @@ class GenerateRequest(BaseModel):
     candidates: int = Field(3, ge=1, le=8)
     max_rounds: int = Field(2, ge=1, le=5)
     verify_threshold: float = Field(DEFAULT_VERIFY_THRESHOLD, ge=0.0, le=1.0)
+    # Best-of-N: among takes that say the text correctly, keep the one that
+    # sounds most like the reference voice rather than the most accurate.
+    verify_voice: bool = Field(False)
+    # Which model speaks. "echo" is the built-in default; "drama3" runs in its
+    # own server. The Echo sampler knobs above are ignored by other engines,
+    # and the fields below are ignored by Echo.
+    engine: str = Field(ECHO_KEY, max_length=32)
+    # Drama 3 sampling. Unset uses the server defaults (0.7 / 0.7).
+    temperature: float | None = Field(None, ge=0.1, le=1.0)
+    top_p: float | None = Field(None, ge=0.1, le=1.0)
+    # Drama 3: how many of the likeliest tokens to sample from (server default
+    # 30). 0, "no cap", is refused by the server unless it was started with
+    # --reference-sampling, so it is not offered.
+    top_k: int | None = Field(None, ge=1, le=200)
+    # Further voices from the library, recordings of the same speaker, sent as
+    # additional references. Only engines that accept several use them.
+    extra_voices: list[str] = Field(default_factory=list, max_length=16)
 
-    def sampler_overrides(self) -> dict:
-        """The Echo sampler settings this request changes from the defaults."""
+    def sampler_overrides(self, engine: Engine | None) -> dict:
+        """The sampler settings this request changes from the engine's defaults."""
+        if engine is not None:
+            params = {name: getattr(self, name, None) for name in engine.params}
+            return {name: value for name, value in params.items() if value not in (None, "")}
         params = {
             "num_steps": self.steps,
             "cfg_scale_text": self.cfg_text,
@@ -102,8 +125,10 @@ class RenameVoiceRequest(BaseModel):
 class SpeechRequest(BaseModel):
     """OpenAI /v1/audio/speech-compatible request body.
 
-    `model` and `speed` are accepted for compatibility but unused (Echo-TTS has
-    no speed control). `voice` must be one of the loaded voices.
+    `model` selects the engine: "drama3" uses Drama 3 (which must be downloaded,
+    and is started on demand); anything else, including the default
+    "candyecho", uses Echo. `speed` is accepted for compatibility but
+    unused. `voice` must be one of the loaded voices.
     """
     input: str = Field(..., min_length=1, max_length=100000)
     voice: str = Field(..., min_length=1)
@@ -116,3 +141,40 @@ class SpeechRequest(BaseModel):
     # Off by default here: this endpoint serves chat text, not book pages, and
     # textbook rules should not fire on it unless a client explicitly asks.
     cleaning: CleaningOptions | None = Field(None)
+
+
+class AutostartBody(BaseModel):
+    enabled: bool
+
+
+class TranscriptBody(BaseModel):
+    text: str = Field("", max_length=4000)
+
+
+class EnhanceRequest(BaseModel):
+    text: str = Field(..., min_length=1, max_length=100000)
+    # The user's own notes on how to tag: who is speaking, how heavy a hand.
+    guidance: str = Field("", max_length=MAX_GUIDANCE_CHARS)
+
+
+class RedoRequest(BaseModel):
+    # Leave unset for a fresh random take; set it to reproduce one.
+    seed: int | None = Field(None, ge=0, le=2_147_483_647)
+
+
+# Two sentences with a spread of vowels, stops and a question, short enough to
+# generate quickly and long enough for a stable speaker embedding.
+AUDITION_LINE = (
+    "I looked everywhere for the grey fox, but nobody had seen a thing. "
+    "Strange, isn't it, how quickly the whole town forgot?"
+)
+AUDITION_MAX_VOICES = 6
+
+
+class AuditionRequest(BaseModel):
+    engine: str = Field("drama3", max_length=32)
+    # Recordings of one speaker to compare, alone and in combination.
+    voices: list[str] = Field(..., min_length=1, max_length=AUDITION_MAX_VOICES)
+    text: str | None = Field(None, max_length=400)
+    takes: int = Field(2, ge=1, le=4)
+    seed: int | None = Field(None, ge=0, le=2_147_483_647)

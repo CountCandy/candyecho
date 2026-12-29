@@ -1242,7 +1242,7 @@ def test_resume_keeps_the_verify_threshold(mock_dependencies, tmp_path, monkeypa
             yield torch.randn(1, 1, 4410)
 
     selector = Mock(transcribers=[], speaker_similarity=None)
-    with patch('longecho.take_verification.get_selector', return_value=selector) as get_selector, \
+    with patch('longecho.engine_setup.get_selector', return_value=selector) as get_selector, \
          patch('longecho.generation.segment_text', return_value=["one", "two"]):
         with TestClient(main_module.app) as client:
             client.post("/generate", json={
@@ -1261,19 +1261,17 @@ def test_disconnect_does_not_leave_a_job_running(tmp_path, consumed, status):
     import asyncio
     import torch
     from longecho.job_manager import JobManager
+    from longecho.engine_setup import RunSetup
     from longecho.generation import run_job
 
     manager = JobManager(root=tmp_path)
     job = manager.create(["one", "two"], voice="v")
     generator = Mock()
     generator.generate_long_audio.return_value = (1, (torch.zeros(1, 1, 441) for _ in range(2)))
-    voices = Mock()
-    voices.get_voice.return_value = (None, None)
+    setup = RunSetup(engine=None, generator=generator, voice_args=(None, None))
 
     async def run():
-        stream = run_job(
-            job, job_manager=manager, audio_generator=generator, voice_manager=voices,
-        )
+        stream = run_job(job, setup, manager)
         seen = 0
         async for event in stream:
             seen += event["type"] == "chunk"

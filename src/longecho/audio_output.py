@@ -9,10 +9,9 @@ from pathlib import Path
 import torch
 import torchaudio
 
-logger = logging.getLogger(__name__)
+from .engines import ECHO_SAMPLE_RATE
 
-# Sample rate of everything Echo generates.
-SAMPLE_RATE = 44100
+logger = logging.getLogger(__name__)
 
 # Target ~ -20 dBFS RMS with a peak safety limit, so quiet/loud voices land at a
 # consistent perceived loudness when volume normalization is enabled.
@@ -43,7 +42,7 @@ _CLEAN_GATE_FLOOR = 0.06          # residual gain in the quietest sections
 _CLEAN_NOISE_MULT = 3.0           # gate a bit above the estimated noise floor
 
 
-def clean_audio(audio_cpu: torch.Tensor, sample_rate: int = SAMPLE_RATE) -> torch.Tensor:
+def clean_audio(audio_cpu: torch.Tensor, sample_rate: int = ECHO_SAMPLE_RATE) -> torch.Tensor:
     """Reduce hiss/rumble/low-level artifacts. Returns the input unchanged on any error."""
     try:
         x = audio_cpu.float()
@@ -90,7 +89,9 @@ AUDIO_MEDIA_TYPES = {
 }
 
 
-def encode_audio(audio_cpu: torch.Tensor, fmt: str) -> tuple[bytes, str]:
+def encode_audio(
+    audio_cpu: torch.Tensor, fmt: str, sample_rate: int = ECHO_SAMPLE_RATE
+) -> tuple[bytes, str]:
     """Encode a [channels, samples] CPU tensor to audio bytes in the given format.
 
     Falls back to WAV for unknown formats. Compressed formats (mp3/flac/ogg)
@@ -103,14 +104,19 @@ def encode_audio(audio_cpu: torch.Tensor, fmt: str) -> tuple[bytes, str]:
     with tempfile.NamedTemporaryFile(suffix=f".{fmt}", delete=False) as tmp_file:
         tmp_path = tmp_file.name
     try:
-        torchaudio.save(tmp_path, audio_cpu, SAMPLE_RATE)
+        torchaudio.save(tmp_path, audio_cpu, sample_rate)
         with open(tmp_path, "rb") as f:
             return f.read(), AUDIO_MEDIA_TYPES[fmt]
     finally:
         Path(tmp_path).unlink(missing_ok=True)
 
 
-def chunk_to_wav_bytes(audio_tensor: torch.Tensor, normalize: bool = False, clean: bool = False) -> bytes:
+def chunk_to_wav_bytes(
+    audio_tensor: torch.Tensor,
+    normalize: bool = False,
+    clean: bool = False,
+    sample_rate: int = ECHO_SAMPLE_RATE,
+) -> bytes:
     """Encode a generated chunk ([batch, channels, samples]) to WAV bytes.
 
     Optionally noise-cleaned and/or volume-normalized (cleanup runs first). The
@@ -119,10 +125,10 @@ def chunk_to_wav_bytes(audio_tensor: torch.Tensor, normalize: bool = False, clea
     """
     audio_cpu = audio_tensor[0].cpu()
     if clean:
-        audio_cpu = clean_audio(audio_cpu)
+        audio_cpu = clean_audio(audio_cpu, sample_rate)
     if normalize:
         audio_cpu = normalize_audio(audio_cpu)
-    data, _ = encode_audio(audio_cpu, "wav")
+    data, _ = encode_audio(audio_cpu, "wav", sample_rate)
     return data
 
 
@@ -155,8 +161,10 @@ def assemble_audio(paths: list[Path], fmt: str) -> Path:
                 return out
             logger.warning(f"FFmpeg could not join the chunks, joining in memory: {result.stderr.strip()}")
 
-        audio = torch.cat([torchaudio.load(str(p))[0] for p in paths], dim=-1)
-        torchaudio.save(str(out), audio, SAMPLE_RATE)
+        loaded = [torchaudio.load(str(p)) for p in paths]
+        audio = torch.cat([part for part, _rate in loaded], dim=-1)
+        # Chunks carry their engine's own sample rate.
+        torchaudio.save(str(out), audio, int(loaded[0][1]))
         return out
     except BaseException:
         out.unlink(missing_ok=True)

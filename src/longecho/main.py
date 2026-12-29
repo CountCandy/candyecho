@@ -17,17 +17,36 @@ from longecho._vendor.echo_tts import (
 )
 from .audio_generator import AudioGenerator
 from .dependencies import get_voice_manager
+from .engines import build_engines
 from .file_watcher import FileWatcher
 from .job_manager import STATUS_COMPLETE, STATUS_RUNNING, STATUS_STOPPED, JobManager
-from .routes import generate, jobs, openai_api, text, voices
+from .model_store import ModelStore
+from .routes import audition, engines, generate, jobs, openai_api, text, voices
+from .settings import Settings
 from .voice_event_broadcaster import VoiceEventBroadcaster
 from .voice_manager import VoiceManager
+from .voice_transcripts import TranscriptStore
 
 logging.basicConfig(
     level=logging.INFO,
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
 )
 logger = logging.getLogger(__name__)
+# Hugging Face's HTTP client logs every request at INFO, which buries the
+# useful lines the first time a model loads.
+for _noisy in ("httpx", "httpx2", "httpcore", "httpcore2"):
+    logging.getLogger(_noisy).setLevel(logging.WARNING)
+
+
+class _QuietStatusPolls(logging.Filter):
+    """Keep routine status polls out of the access log."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        message = record.getMessage()
+        return '"GET /engines ' not in message
+
+
+logging.getLogger("uvicorn.access").addFilter(_QuietStatusPolls())
 
 
 @asynccontextmanager
@@ -49,6 +68,10 @@ async def lifespan(app: FastAPI):
     # Initialize audio generator
     app.state.audio_generator = AudioGenerator(model, fish_ae, pca_state)
     logger.info("Audio generator initialized")
+    # Kept so Echo can be moved off the GPU and back (see engine_setup.set_echo_loaded).
+    app.state.echo_model = model
+    app.state.echo_device = getattr(app.state.audio_generator, "device", "cuda")
+    app.state.echo_loaded = True
 
     # Initialize voice event broadcaster
     app.state.voice_broadcaster = VoiceEventBroadcaster()
@@ -57,6 +80,34 @@ async def lifespan(app: FastAPI):
     # Generation jobs are written to disk as they are produced, so a closed tab
     # or a crash no longer destroys hours of GPU work.
     app.state.job_manager = JobManager(root=Path(os.environ.get("CANDYECHO_JOBS_DIR", "jobs")))
+    # Optional engines (Drama 3) run in their own servers; nothing is
+    # loaded or downloaded here, only the bookkeeping is set up.
+    app.state.settings = Settings(os.environ.get("CANDYECHO_SETTINGS", "candyecho-settings.json"))
+    app.state.model_store = ModelStore(
+        Path(os.environ.get("CANDYECHO_MODELS_DIR", "models")),
+        dirs=app.state.settings.model_dirs,
+    )
+    app.state.engines = build_engines(
+        app.state.model_store,
+        log_dir=Path(os.environ.get("CANDYECHO_LOGS_DIR", "logs")),
+    )
+    app.state.transcripts = TranscriptStore(Path("voice_library"))
+
+    # Engines the user asked to have ready: launched now, in the background, so
+    # their model is loading while Echo's voices and the page come up.
+    for key in app.state.settings.autostart:
+        engine = app.state.engines.get(key)
+        if engine is None:
+            continue
+        if not app.state.model_store.is_ready(engine.model_key):
+            logger.info(f"{engine.label} is set to start with CandyEcho but is not downloaded yet")
+            continue
+        logger.info(f"Starting {engine.label} (set to start with CandyEcho)")
+        try:
+            engine.server.start()
+        except Exception as e:
+            logger.error(f"Could not start {engine.label}: {e}")
+
     saved_jobs = app.state.job_manager.list_jobs(limit=None)
     for job in saved_jobs:
         # Nothing can be running yet, so this was cut off by a crash or shutdown.
@@ -132,9 +183,12 @@ async def lifespan(app: FastAPI):
     original_sigint_handler = signal.getsignal(signal.SIGINT)
 
     def handle_sigint(signum, frame):
-        if app.state.audio_generator.is_generating:
+        remote = [e.generator for e in app.state.engines.values()]
+        if app.state.audio_generator.is_generating or any(g.is_generating for g in remote):
             logger.info("Ctrl+C received - requesting generation stop")
             app.state.audio_generator.request_stop()
+            for generator in remote:
+                generator.request_stop()
         else:
             logger.info("Ctrl+C received - shutting down")
             # Call the original handler to exit normally
@@ -159,10 +213,25 @@ async def lifespan(app: FastAPI):
     if hasattr(app.state, 'file_watcher'):
         app.state.file_watcher.stop()
 
+    # The tag enhancer's llama.cpp server is a child of this process too.
+    enhancer_server = getattr(app.state, "enhancer_server", None)
+    if enhancer_server is not None:
+        try:
+            enhancer_server.stop()
+        except Exception as e:
+            logger.warning(f"Could not stop the tag enhancer server: {e}")
+
+    # Shut down engine servers this session launched, so their VRAM is freed.
+    for engine in getattr(app.state, "engines", {}).values():
+        try:
+            engine.server.stop()
+        except Exception as e:
+            logger.warning(f"Could not stop the {engine.label} server: {e}")
+
 
 app = FastAPI(title="CandyEcho", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory="static"), name="static")
-for module in (voices, text, generate, jobs, openai_api):
+for module in (voices, text, engines, audition, generate, jobs, openai_api):
     app.include_router(module.router)
 
 

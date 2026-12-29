@@ -11,8 +11,10 @@ from typing import AsyncGenerator
 
 import torchaudio
 
-from .audio_generator import AudioGenerator
-from .audio_output import SAMPLE_RATE, chunk_to_wav_bytes
+from .audio_output import chunk_to_wav_bytes
+from .drama_markup import protect_markup
+from .engine_setup import RunSetup
+from .engines import Engine
 from .job_manager import (
     STATUS_COMPLETE,
     STATUS_FAILED,
@@ -25,22 +27,41 @@ from .job_manager import (
 from .schemas import CleaningOptions
 from .text_normalizer import NormalizationLevel, TextNormalizer
 from .text_segmenter import segment_text
-from .voice_manager import VoiceManager
+from .voice_match import describe_selection, voice_match_summary
 
 logger = logging.getLogger(__name__)
 
 
 def prepare_chunks(
-    text: str, cleaning: CleaningOptions | None, level: NormalizationLevel
+    text: str,
+    cleaning: CleaningOptions | None,
+    level: NormalizationLevel,
+    engine: Engine | None = None,
+    verify: bool = False,
 ) -> list[str]:
     """Run the text pipeline: clean, normalize, segment.
 
     Cleaning comes first, so page furniture is gone and split sentences are
     rejoined before the segmenter turns line breaks into pauses.
+
+    For an engine with script markup (Drama 3) the markup is hidden from those
+    stages and put back afterwards; otherwise they spell ``<soft>`` out as words
+    and the engine reads it aloud. Such engines also get larger chunks than
+    Echo's 30-second limit allows.
     """
+    restore = None
+    if engine is not None and engine.supports_tags:
+        text, restore = protect_markup(text)
+
     source_text = cleaning.apply(text) if cleaning else text
     normalized_text = TextNormalizer(level=level).normalize(source_text)
-    chunks = segment_text(normalized_text)
+    if engine is None:
+        chunks = segment_text(normalized_text)
+    else:
+        min_chunk, max_chunk = engine.chunk_limits(verify)
+        chunks = segment_text(normalized_text, max_chunk=max_chunk, min_chunk=min_chunk)
+    if restore is not None:
+        chunks = [c for c in (restore(chunk) for chunk in chunks) if c]
     logger.info(f"Prepared text ({len(text)} -> {len(normalized_text)} chars, {len(chunks)} chunks)")
     return chunks
 
@@ -58,20 +79,24 @@ def load_chunk_audio(job_manager: JobManager, job: Job, index: int):
         return None
 
 
-async def run_job(
-    job: Job,
-    *,
-    job_manager: JobManager,
-    audio_generator: AudioGenerator,
-    voice_manager: VoiceManager,
-    selector=None,
-    speaker_audio=None,
-) -> AsyncGenerator[dict, None]:
+async def continuation_for(job_manager: JobManager, job: Job, index: int) -> tuple:
+    """(audio, text) of the chunk before ``index``, for Echo to carry on from."""
+    if index <= 0:
+        return None, ""
+    audio = await asyncio.to_thread(load_chunk_audio, job_manager, job, index - 1)
+    if audio is None:
+        logger.warning(f"Job {job.id}: previous chunk audio missing, going on without continuation")
+        return None, ""
+    return audio, job.chunks[index - 1].text
+
+
+async def run_job(job: Job, setup: RunSetup, job_manager: JobManager) -> AsyncGenerator[dict, None]:
     """Generate a job's unfinished chunks, saving each and yielding events.
 
     A new job and an interrupted one take the same path: everything needed is in
-    the job's own settings. When earlier chunks exist, the last one's audio seeds
-    the continuation, so the join sounds as it would in an uninterrupted run.
+    the job's own settings, plus the engine and voice that ``setup_run`` got
+    ready. When earlier chunks exist, Echo continues from the last one's audio,
+    so the join sounds as it would in an uninterrupted run.
 
     Events are dicts with a ``type`` of start, verification, progress, chunk
     (with the encoded audio under ``wav``) or complete.
@@ -80,20 +105,12 @@ async def run_job(
     text_chunks = [c.text for c in job.chunks]
     start_index = job.resume_index
     seed = int(settings.get("seed", 0))
-    speaker_latent, speaker_mask = voice_manager.get_voice(job.voice)
+    sample_rate = setup.sample_rate
+    selector = setup.selector
 
-    continuation_audio = None
-    previous_text = ""
-    if start_index > 0:
-        continuation_audio = await asyncio.to_thread(
-            load_chunk_audio, job_manager, job, start_index - 1
-        )
-        if continuation_audio is None:
-            logger.warning(
-                f"Job {job.id}: previous chunk audio missing, resuming without continuation"
-            )
-        else:
-            previous_text = job.chunks[start_index - 1].text
+    continuation_audio, previous_text = None, ""
+    if setup.continues_audio:
+        continuation_audio, previous_text = await continuation_for(job_manager, job, start_index)
 
     if job.status != STATUS_RUNNING:
         job.status = STATUS_RUNNING
@@ -103,14 +120,14 @@ async def run_job(
     # are drained here in order, after each chunk arrives.
     selections: deque = deque()
 
-    generation_id, generator = audio_generator.generate_long_audio(
-        text_chunks, speaker_latent, speaker_mask,
+    generation_id, generator = setup.generator.generate_long_audio(
+        text_chunks, *setup.voice_args,
         rng_seed=seed,
         gen_params=settings.get("gen_params") or None,
         num_candidates=int(settings.get("candidates", 1)) if selector else 1,
         selector=selector,
         max_rounds=int(settings.get("max_rounds", 1)) if selector else 1,
-        speaker_audio=speaker_audio,
+        speaker_audio=setup.speaker_audio,
         on_selection=(lambda idx, payload: selections.append((idx, payload))) if selector else None,
         start_index=start_index,
         initial_continuation_audio=continuation_audio,
@@ -120,6 +137,7 @@ async def run_job(
     tracker = EtaTracker(len(text_chunks), already_done=start_index)
     index = start_index
     stopped_early = False
+    voice_scores: list[tuple[int, float, float]] = []
 
     try:
         start_event = {
@@ -138,6 +156,17 @@ async def run_job(
             start_event['speaker_check'] = bool(selector.speaker_similarity)
         yield start_event
 
+        # Every finished chunk is rated against the sample, so the result says
+        # how close the output is whether or not best-of-N was on.
+        reference_embedding = None
+        if setup.voice_scorer is not None and setup.speaker_audio is not None:
+            try:
+                reference_embedding = await asyncio.to_thread(
+                    setup.voice_scorer.embed, setup.speaker_audio, sample_rate
+                )
+            except Exception as e:
+                logger.warning(f"Voice match will not be reported: {e}")
+
         while True:
             started = time.monotonic()
             audio_chunk = await asyncio.to_thread(next, generator, None)
@@ -149,9 +178,9 @@ async def run_job(
             # Encode once: the same bytes go to disk and to the caller.
             wav_bytes = await asyncio.to_thread(
                 chunk_to_wav_bytes, audio_chunk,
-                bool(settings.get("normalize_volume")), bool(settings.get("clean_audio")),
+                bool(settings.get("normalize_volume")), bool(settings.get("clean_audio")), sample_rate,
             )
-            duration = audio_chunk.shape[-1] / SAMPLE_RATE
+            duration = audio_chunk.shape[-1] / float(sample_rate)
 
             verification = None
             while selections:
@@ -166,6 +195,20 @@ async def run_job(
                     None,
                 )
 
+            voice_match = (best or {}).get("speaker_similarity")
+            if voice_match is None and reference_embedding is not None:
+                try:
+                    embedding = await asyncio.to_thread(
+                        setup.voice_scorer.embed, audio_chunk, sample_rate
+                    )
+                    voice_match = round(setup.voice_scorer.score(reference_embedding, embedding), 4)
+                except Exception as e:
+                    logger.warning(f"Voice match failed for chunk {index + 1}: {e}")
+            if voice_match is not None:
+                voice_scores.append((index, voice_match, duration))
+            if verification or voice_match is not None:
+                logger.info(describe_selection(index, len(text_chunks), verification, voice_match))
+
             await asyncio.to_thread(
                 job_manager.record_chunk,
                 job, index, wav_bytes, duration,
@@ -174,18 +217,31 @@ async def run_job(
                 (best or {}).get("score"),
                 (best or {}).get("wer"),
                 len(verification["candidates"]) if verification else None,
+                voice_match,
             )
 
-            yield {
+            progress = {
                 'type': 'progress',
                 'message': f"Generated chunk {index + 1}/{len(text_chunks)}",
                 **tracker.as_dict(),
             }
+            if voice_match is not None:
+                progress['voice_match'] = voice_match
+            yield progress
             yield {'type': 'chunk', 'index': index, 'wav': wav_bytes}
             index += 1
 
         job_manager.finish(job, STATUS_STOPPED if stopped_early else STATUS_COMPLETE)
-        yield {'type': 'complete', 'job_id': job.id, 'stopped': stopped_early}
+        complete = {'type': 'complete', 'job_id': job.id, 'stopped': stopped_early}
+        summary = voice_match_summary(voice_scores)
+        if summary:
+            complete['voice_match'] = summary
+            logger.info(
+                f"Job {job.id}: voice match to '{job.voice}' {summary['mean'] * 100:.1f}% "
+                f"over {summary['chunks']} chunk(s), lowest {summary['lowest'] * 100:.1f}% "
+                f"(chunk {summary['lowest_chunk'] + 1})"
+            )
+        yield complete
     except Exception:
         job_manager.finish(job, STATUS_FAILED)
         raise

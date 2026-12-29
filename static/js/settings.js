@@ -51,6 +51,7 @@ function readAdvancedParams() {
         cfg_text: advCfgText ? parseFloat(advCfgText.value) : undefined,
         cfg_speaker: advCfgSpeaker ? parseFloat(advCfgSpeaker.value) : undefined,
         verify: !!(advVerify && advVerify.checked),
+        verify_voice: !!(advVerifyVoice && advVerifyVoice.checked),
         candidates: advCandidates ? parseInt(advCandidates.value, 10) : 3,
         max_rounds: advRounds ? parseInt(advRounds.value, 10) : 2,
     };
@@ -73,6 +74,7 @@ const advRounds = document.getElementById('advRounds');
 const advCandidatesVal = document.getElementById('advCandidatesVal');
 const advRoundsVal = document.getElementById('advRoundsVal');
 const genVerify = document.getElementById('genVerify');
+const genVoiceMatch = document.getElementById('genVoiceMatch');
 
 const advTruncation = document.getElementById('advTruncation');
 const advSpeakerForce = document.getElementById('advSpeakerForce');
@@ -164,11 +166,33 @@ async function loadVerifyModels() {
     }
 }
 
+const advVerifyVoice = document.getElementById('advVerifyVoice');
+if (advVerifyVoice) {
+    advVerifyVoice.checked = localStorage.getItem('candyecho.verifyVoice') === '1';
+    advVerifyVoice.addEventListener('change', () => {
+        localStorage.setItem('candyecho.verifyVoice', advVerifyVoice.checked ? '1' : '0');
+    });
+}
+
 let verifyStats = { chunks: 0, retakes: 0, worst: 0 };
 
 function resetVerifyReport() {
     verifyStats = { chunks: 0, retakes: 0, worst: 0 };
     if (genVerify) { genVerify.hidden = true; genVerify.textContent = ''; }
+    if (genVoiceMatch) { genVoiceMatch.hidden = true; genVoiceMatch.textContent = ''; }
+}
+
+// How closely the finished audio matches the sample. Stays on screen after the
+// progress bar has gone, since it describes the result rather than the run.
+function reportVoiceMatch(summary) {
+    if (!genVoiceMatch || !summary || typeof summary.mean !== 'number') return;
+    const pct = (v) => (v * 100).toFixed(1) + '%';
+    let text = `🎙 Voice match to the sample: ${pct(summary.mean)}`;
+    if (summary.chunks > 1) {
+        text += ` across ${summary.chunks} chunks · lowest ${pct(summary.lowest)} (chunk ${summary.lowest_chunk + 1})`;
+    }
+    genVoiceMatch.textContent = text;
+    genVoiceMatch.hidden = false;
 }
 
 // Show which take won each chunk, so a persistently shaky passage is visible.
@@ -184,8 +208,20 @@ function reportVerification(data) {
     const total = (data.candidates || []).length;
     const wer = ((best.wer || 0) * 100).toFixed(1);
     const flag = data.acceptable ? '' : ' ⚠️';
+    // Voice match of the kept take, and the spread across takes, so it is
+    // visible how much choosing by voice actually bought.
+    let voice = '';
+    if (typeof best.speaker_similarity === 'number') {
+        const all = (data.candidates || [])
+            .map((c) => c.speaker_similarity)
+            .filter((v) => typeof v === 'number');
+        const lowest = Math.min(...all);
+        voice = ` · voice match ${(best.speaker_similarity * 100).toFixed(1)}%`;
+        if (all.length > 1) voice += ` (takes ranged from ${(lowest * 100).toFixed(1)}%)`;
+        if (data.chosen_for_voice) voice += ' · picked for voice';
+    }
     genVerify.hidden = false;
     genVerify.textContent =
-        `🎧 chunk ${data.chunk + 1}: kept take ${data.winner + 1}/${total} · ${wer}% word error${flag}` +
+        `🎧 chunk ${data.chunk + 1}: kept take ${data.winner + 1}/${total} · ${wer}% word error${flag}${voice}` +
         (verifyStats.retakes ? ` · ${verifyStats.retakes}/${verifyStats.chunks} chunks improved by a retake` : '');
 }

@@ -7,14 +7,17 @@ import tempfile
 from pathlib import Path
 from typing import AsyncGenerator
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
 
 from ..dependencies import get_voice_broadcaster, get_voice_manager
-from ..schemas import RenameVoiceRequest
+from ..engine_setup import transcribe_voice_clip
+from ..remote_engines import EngineError
+from ..schemas import RenameVoiceRequest, TranscriptBody
 from ..sse import encode_event, event_stream
 from ..voice_event_broadcaster import VoiceEventBroadcaster
 from ..voice_manager import VoiceManager
+from ..voice_transcripts import reference_seconds
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -141,6 +144,7 @@ async def voice_audio(
 async def rename_voice_endpoint(
     voice_name: str,
     body: RenameVoiceRequest,
+    request: Request,
     voice_manager: VoiceManager = Depends(get_voice_manager),
     voice_broadcaster: VoiceEventBroadcaster = Depends(get_voice_broadcaster),
 ):
@@ -158,6 +162,7 @@ async def rename_voice_endpoint(
     except ValueError as e:
         raise HTTPException(status_code=409, detail=str(e))
 
+    request.app.state.transcripts.rename(voice_name, new_name)
     voice_broadcaster.broadcast({"type": "renamed", "old": voice_name, "new": new_name})
     logger.info(f"Voice '{voice_name}' renamed to '{new_name}'")
     return {"status": "ok", "old": voice_name, "new": new_name}
@@ -166,6 +171,7 @@ async def rename_voice_endpoint(
 @router.delete("/voices/{voice_name}")
 async def delete_voice_endpoint(
     voice_name: str,
+    request: Request,
     voice_manager: VoiceManager = Depends(get_voice_manager),
     voice_broadcaster: VoiceEventBroadcaster = Depends(get_voice_broadcaster),
 ):
@@ -173,9 +179,61 @@ async def delete_voice_endpoint(
     if voice_name not in voice_manager.get_voice_names():
         raise HTTPException(status_code=404, detail=f"Voice '{voice_name}' not found")
     await asyncio.to_thread(voice_manager.delete_voice, voice_name)
+    request.app.state.transcripts.delete(voice_name)
     voice_broadcaster.broadcast({"type": "removed", "voice": voice_name})
     logger.info(f"Voice '{voice_name}' deleted")
     return {"status": "deleted", "voice": voice_name}
+
+
+def _loaded_voice_or_404(voice_manager: VoiceManager, voice_name: str) -> None:
+    if voice_name not in voice_manager.get_voice_names():
+        raise HTTPException(status_code=404, detail=f"Voice '{voice_name}' not found")
+
+
+@router.get("/voices/{voice_name}/transcript")
+async def get_voice_transcript(
+    voice_name: str, request: Request, voice_manager: VoiceManager = Depends(get_voice_manager)
+):
+    """The saved transcript of a voice's reference clip (null if none yet)."""
+    _loaded_voice_or_404(voice_manager, voice_name)
+    return {
+        "voice": voice_name,
+        "transcript": request.app.state.transcripts.get(voice_name),
+        "reference_seconds": reference_seconds(),
+    }
+
+
+@router.put("/voices/{voice_name}/transcript")
+async def set_voice_transcript(
+    voice_name: str,
+    body: TranscriptBody,
+    request: Request,
+    voice_manager: VoiceManager = Depends(get_voice_manager),
+):
+    """Save a hand-written or corrected transcript (empty text clears it)."""
+    _loaded_voice_or_404(voice_manager, voice_name)
+    saved = request.app.state.transcripts.set(voice_name, body.text)
+    return {"voice": voice_name, "transcript": saved or None}
+
+
+@router.post("/voices/{voice_name}/transcribe")
+async def transcribe_voice(
+    voice_name: str, request: Request, voice_manager: VoiceManager = Depends(get_voice_manager)
+):
+    """Transcribe a voice's reference clip with speech recognition and save it."""
+    _loaded_voice_or_404(voice_manager, voice_name)
+    wav_path = voice_manager.get_voice_path(voice_name)
+    if wav_path is None:
+        raise HTTPException(status_code=404, detail="Reference audio is missing")
+    try:
+        text = await asyncio.to_thread(transcribe_voice_clip, request.app.state, wav_path)
+    except EngineError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    except Exception as e:
+        logger.error(f"Transcription of '{voice_name}' failed: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"Speech recognition failed: {e}")
+    saved = request.app.state.transcripts.set(voice_name, text)
+    return {"voice": voice_name, "transcript": saved}
 
 
 @router.get("/voice-events")

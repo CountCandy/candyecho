@@ -21,6 +21,17 @@ form.addEventListener('submit', async (e) => {
         return;
     }
 
+    // engines.js owns the engine picker; without it everything goes to Echo.
+    const engines = window.CandyEngines;
+    if (engines) {
+        const blocked = engines.blockedReason();
+        if (blocked) {
+            showError(blocked);
+            return;
+        }
+        await engines.beforeGenerate();
+    }
+
     await runGenerationStream('/generate', {
         text,
         voice,
@@ -28,7 +39,9 @@ form.addEventListener('submit', async (e) => {
         clean_audio: !!(cleanAudio && cleanAudio.checked),
         cleaning: readCleaningOptions(),
         ...readAdvancedParams(),
+        ...(engines ? engines.payload() : {}),
     });
+    if (engines) engines.afterGenerate();
     loadJobs();
 });
 
@@ -101,7 +114,12 @@ async function runGenerationStream(url, payload) {
                 if (!line.startsWith('data: ')) continue;
                 const data = JSON.parse(line.slice(6));
 
-                if (data.type === 'start') {
+                if (data.type === 'status') {
+                    // Waiting on something before the first chunk: a reference
+                    // being transcribed, or an engine server loading its model.
+                    showProgress(data.message);
+                } else if (data.type === 'start') {
+                    progressDiv.classList.remove('visible');
                     currentGenerationId = data.generation_id;
                     currentJobId = data.job_id || null;
                     if (typeof data.seed !== 'undefined') showUsedSeed(data.seed);
@@ -124,6 +142,7 @@ async function runGenerationStream(url, payload) {
                     currentGenerationId = null;
                     isStreaming = false;
                     finishGenProgress('Fresh batch ready — unwrap it below! 🍬');
+                    reportVoiceMatch(data.voice_match);
                     generateBtn.disabled = false;
                     stopBtn.disabled = true;
                 } else if (data.type === 'error') {

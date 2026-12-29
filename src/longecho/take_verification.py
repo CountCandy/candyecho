@@ -6,18 +6,20 @@ import logging
 import os
 import threading
 
+import torchaudio
+
+from .engines import ECHO_SAMPLE_RATE, Engine
+from .remote_engines import EngineError
 from .voice_manager import VoiceManager
 
 logger = logging.getLogger(__name__)
-
-DEFAULT_VERIFY_THRESHOLD = 0.10
 
 # Model choices are env-configurable so they can be swapped without editing code.
 # Set any of these to an empty string (or "none") to drop that component.
 _VERIFY_WHISPER = os.environ.get("CANDYECHO_VERIFY_WHISPER", "jordand/whisper-d-v1a")
 _VERIFY_CTC = os.environ.get("CANDYECHO_VERIFY_CTC", "facebook/wav2vec2-large-960h-lv60-self")
 _VERIFY_SPEAKER = os.environ.get("CANDYECHO_VERIFY_SPEAKER", "microsoft/wavlm-base-plus-sv")
-_VERIFY_DEVICE = os.environ.get("CANDYECHO_VERIFY_DEVICE", "cuda")
+VERIFY_DEVICE = os.environ.get("CANDYECHOVERIFY_DEVICE", "cuda")
 
 _verifier_lock = threading.Lock()
 
@@ -27,7 +29,7 @@ def _model_or_none(value: str) -> str | None:
     return None if value.lower() in ("", "none", "off", "false") else value
 
 
-def get_selector(app_state, accept_threshold: float):
+def get_selector(app_state, accept_threshold: float, prefer_voice: bool = False):
     """Build the candidate selector once, on first use.
 
     Loading WhisperD plus a CTC model plus a speaker-similarity model costs
@@ -37,6 +39,7 @@ def get_selector(app_state, accept_threshold: float):
     selector = getattr(app_state, "selector", None)
     if selector is not None:
         selector.accept_threshold = accept_threshold
+        selector.prefer_voice = prefer_voice
         return selector
 
     with _verifier_lock:
@@ -49,7 +52,7 @@ def get_selector(app_state, accept_threshold: float):
                 whisper_model=_model_or_none(_VERIFY_WHISPER),
                 ctc_model=_model_or_none(_VERIFY_CTC),
                 speaker_model=_model_or_none(_VERIFY_SPEAKER),
-                device=_VERIFY_DEVICE,
+                device=VERIFY_DEVICE,
                 accept_threshold=accept_threshold,
             )
             app_state.selector = selector
@@ -58,6 +61,7 @@ def get_selector(app_state, accept_threshold: float):
                 + ", ".join(t.name for t in selector.transcribers)
             )
     selector.accept_threshold = accept_threshold
+    selector.prefer_voice = prefer_voice
     return selector
 
 
@@ -75,9 +79,36 @@ def load_reference_audio(voice_manager: VoiceManager, voice_name: str):
         return None
 
 
-def load_verifier(app_state, voice_manager: VoiceManager, voice: str, threshold: float):
-    """Everything a verified generation needs: (selector, reference audio)."""
-    return get_selector(app_state, threshold), load_reference_audio(voice_manager, voice)
+def reference_audio_for(engine: Engine | None, voice_manager: VoiceManager, voice_name: str):
+    """Reference waveform for the speaker-similarity check, at the engine's rate."""
+    audio = load_reference_audio(voice_manager, voice_name)
+    if audio is not None and engine is not None and engine.sample_rate != ECHO_SAMPLE_RATE:
+        audio = torchaudio.functional.resample(audio, ECHO_SAMPLE_RATE, engine.sample_rate)
+    return audio
+
+
+def get_speaker_similarity(app_state):
+    """The speaker-embedding model, shared with best-of-N when that is loaded."""
+    selector = getattr(app_state, "selector", None)
+    if selector is not None and selector.speaker_similarity is not None:
+        return selector.speaker_similarity
+    similarity = getattr(app_state, "speaker_similarity", None)
+    if similarity is not None:
+        return similarity
+    model_id = _model_or_none(_VERIFY_SPEAKER)
+    if model_id is None:
+        raise EngineError(
+            "The speaker-similarity model is switched off (CANDYECHO_VERIFY_SPEAKER), "
+            "so clips cannot be scored."
+        )
+    with _verifier_lock:
+        similarity = getattr(app_state, "speaker_similarity", None)
+        if similarity is None:
+            from .transcript_verifier import SpeakerSimilarity
+
+            similarity = SpeakerSimilarity(model_id=model_id, device=VERIFY_DEVICE)
+            app_state.speaker_similarity = similarity
+    return similarity
 
 
 def describe_models(app_state) -> dict:
@@ -88,7 +119,7 @@ def describe_models(app_state) -> dict:
             "whisper": _model_or_none(_VERIFY_WHISPER),
             "ctc": _model_or_none(_VERIFY_CTC),
             "speaker": _model_or_none(_VERIFY_SPEAKER),
-            "device": _VERIFY_DEVICE,
+            "device": VERIFY_DEVICE,
         },
         "ready": selector is not None,
         "loaded": [t.name for t in selector.transcribers] if selector else [],
