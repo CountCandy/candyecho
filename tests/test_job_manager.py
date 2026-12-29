@@ -215,3 +215,11 @@ class TestEtaTracker:
         tracker = EtaTracker(2)
         tracker.record(-5.0)
         assert tracker.eta() == 0.0
+
+
+def test_list_jobs_without_a_limit(tmp_path):
+    manager = JobManager(root=tmp_path)
+    for _ in range(3):
+        manager.create(["a"], voice="v")
+    assert len(manager.list_jobs(limit=2)) == 2
+    assert len(manager.list_jobs(limit=None)) == 3

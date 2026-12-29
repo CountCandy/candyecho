@@ -592,6 +592,12 @@ let processingChunk = false;
 let chunkQueue = [];
 let currentAbortController = null;
 let currentGenerationId = null;  // Track generation ID for stop requests
+let currentJobId = null;         // Saved batch behind the in-page player
+
+// Decoded audio costs ~700 MB an hour, so a whole book would crash the tab. Past
+// this point chunks are only saved on the server, not added to the player.
+const MAX_PLAYER_SECONDS = 2 * 60 * 60;
+let playerFull = false;
 
 // AudioBufferSourceNode scheduling state
 let nextStartTime = 0;
@@ -1511,7 +1517,7 @@ async function previewCleaning() {
             }),
         });
         const data = await resp.json().catch(() => ({}));
-        if (!resp.ok) throw new Error(data.detail || `Preview failed (${resp.status})`);
+        if (!resp.ok) throw new Error(apiError(data, `Preview failed (${resp.status})`));
         lastCleanedText = data.text || '';
         renderCleanReport(data);
         cleanApplyBtn.hidden = lastCleanedText === text;
@@ -1586,6 +1592,8 @@ async function runGenerationStream(url, payload) {
     audioBuffers = [];
     chunkQueue = [];
     processingChunk = false;
+    currentJobId = null;
+    playerFull = false;
 
     // Create fresh AudioContext
     audioContext = new (window.AudioContext || window.webkitAudioContext)();
@@ -1617,7 +1625,7 @@ async function runGenerationStream(url, payload) {
         });
         if (!response.ok) {
             const errorData = await response.json().catch(() => ({}));
-            throw new Error(errorData.detail || `Server error: ${response.status}`);
+            throw new Error(apiError(errorData, `Server error: ${response.status}`));
         }
         stopBtn.disabled = false;
 
@@ -1639,6 +1647,7 @@ async function runGenerationStream(url, payload) {
 
                 if (data.type === 'start') {
                     currentGenerationId = data.generation_id;
+                    currentJobId = data.job_id || null;
                     if (typeof data.seed !== 'undefined') showUsedSeed(data.seed);
                     // Models load lazily, so refresh the panel once we know
                     // what actually came up for this run.
@@ -1733,7 +1742,26 @@ function showError(message) {
     errorDiv.classList.add('visible');
 }
 
+// Validation errors carry a list of problems in `detail` rather than a string.
+function apiError(data, fallback) {
+    const detail = data && data.detail;
+    if (Array.isArray(detail)) {
+        return detail.map((d) => {
+            const field = (d.loc || []).filter((p) => p !== 'body').join('.');
+            return field ? `${field}: ${d.msg}` : d.msg;
+        }).join('; ') || fallback;
+    }
+    return detail || fallback;
+}
+
 async function handleAudioChunk(base64Data) {
+    if (playerFull) return;
+    if (totalDuration >= MAX_PLAYER_SECONDS) {
+        playerFull = true;
+        showProgress(`This player holds the first ${formatDuration(MAX_PLAYER_SECONDS)}. The rest is still being saved — Download gets the full batch.`);
+        return;
+    }
+
     // Add to queue
     chunkQueue.push(base64Data);
 
@@ -1914,13 +1942,17 @@ function floatTo16BitPCM(float32Array) {
 // Trigger file download from a Blob
 function downloadBlob(blob, filename) {
     const url = URL.createObjectURL(blob);
+    clickDownload(url, filename);
+    URL.revokeObjectURL(url);
+}
+
+function clickDownload(url, filename) {
     const a = document.createElement('a');
     a.href = url;
     a.download = filename;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
-    URL.revokeObjectURL(url);
 }
 
 // Generate filename: longecho-{voice}-{YYYYMMDD-HHmmss}.{ext}
@@ -1941,6 +1973,11 @@ downloadBtn.addEventListener('click', async () => {
     if (audioBuffers.length === 0) return;
 
     const format = downloadFormat.value;
+    if (playerFull && currentJobId) {
+        // The player only holds the start of this batch; the server has it all.
+        clickDownload(`/jobs/${encodeURIComponent(currentJobId)}/audio?format=${format}`, generateFilename(format));
+        return;
+    }
     const concatenated = concatenateAudioBuffers(audioBuffers);
     if (!concatenated) return;
 

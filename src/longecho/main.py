@@ -5,7 +5,9 @@ import logging
 import os
 import random
 import re
+import shutil
 import signal
+import subprocess
 import tempfile
 import threading
 import time
@@ -18,6 +20,7 @@ from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from starlette.background import BackgroundTask
 import torch
 import torchaudio
 
@@ -34,7 +37,14 @@ from .text_cleaner import PRESETS as CLEANING_PRESETS, RULES as CLEANING_RULES, 
 from .text_normalizer import TextNormalizer, NormalizationLevel
 from .voice_event_broadcaster import VoiceEventBroadcaster
 from .file_watcher import FileWatcher
-from .job_manager import STATUS_COMPLETE, STATUS_FAILED, STATUS_STOPPED, EtaTracker, JobManager
+from .job_manager import (
+    STATUS_COMPLETE,
+    STATUS_FAILED,
+    STATUS_RUNNING,
+    STATUS_STOPPED,
+    EtaTracker,
+    JobManager,
+)
 from .subtitles import build_cues, to_srt, to_vtt
 
 # Configure logging
@@ -72,7 +82,12 @@ async def lifespan(app: FastAPI):
     # Generation jobs are written to disk as they are produced, so a closed tab
     # or a crash no longer destroys hours of GPU work.
     app.state.job_manager = JobManager(root=Path(os.environ.get("CANDYECHO_JOBS_DIR", "jobs")))
-    unfinished = [j for j in app.state.job_manager.list_jobs() if not j.complete]
+    saved_jobs = app.state.job_manager.list_jobs(limit=None)
+    for job in saved_jobs:
+        # Nothing can be running yet, so this was cut off by a crash or shutdown.
+        if job.status == STATUS_RUNNING:
+            app.state.job_manager.finish(job, STATUS_COMPLETE if job.complete else STATUS_STOPPED)
+    unfinished = [j for j in saved_jobs if not j.complete]
     if unfinished:
         logger.info(f"{len(unfinished)} unfinished job(s) available to resume")
 
@@ -225,6 +240,9 @@ async def get_voices(voice_manager: VoiceManager = Depends(get_voice_manager)):
 # Document import (.txt / .epub) for the "load from file" button.
 MAX_TEXT_IMPORT_MB = 25
 MAX_TEXT_IMPORT_BYTES = MAX_TEXT_IMPORT_MB * 1024 * 1024
+# Longest text accepted for import, cleaning preview and generation alike, so a
+# book that loads is a book that generates. Roughly 100 hours of audio.
+MAX_TEXT_CHARS = 5_000_000
 
 
 @app.post("/extract-text")
@@ -249,6 +267,12 @@ async def extract_text(file: UploadFile = File(...)):
     text = text.strip()
     if not text:
         raise HTTPException(status_code=422, detail="No readable text found in the file")
+    if len(text) > MAX_TEXT_CHARS:
+        raise HTTPException(
+            status_code=413,
+            detail=f"This file has {len(text):,} characters; the limit is {MAX_TEXT_CHARS:,}. "
+                   "Split it into parts.",
+        )
     return {"text": text, "chars": len(text)}
 
 
@@ -318,7 +342,7 @@ async def cleaning_rules():
 
 
 class CleanTextRequest(BaseModel):
-    text: str = Field("", max_length=2_000_000)
+    text: str = Field("", max_length=MAX_TEXT_CHARS)
     preset: str = Field("textbook")
     rules: dict[str, bool] = Field(default_factory=dict)
     substitutions: dict[str, str] = Field(default_factory=dict)
@@ -720,6 +744,11 @@ async def _stream_chunks(
     except Exception:
         job_manager.finish(job, STATUS_FAILED)
         raise
+    except (asyncio.CancelledError, GeneratorExit):
+        # The client went away (closed tab, Stop button): nobody is left to
+        # drive this generation, so it is stopped rather than still running.
+        job_manager.finish(job, STATUS_COMPLETE if job.complete else STATUS_STOPPED)
+        raise
     finally:
         # Close the generator to clean up the active-generation count. The lock
         # is released per-chunk (before yield), so no lock leak here. If the
@@ -783,18 +812,53 @@ async def job_audio(
     if not paths:
         raise HTTPException(status_code=404, detail="This job has no audio yet")
 
-    def _assemble() -> tuple[bytes, str]:
-        parts = [torchaudio.load(str(p))[0] for p in paths]
-        audio = torch.cat(parts, dim=-1)
-        return _encode_audio(audio, format)
-
-    data, media_type = await asyncio.to_thread(_assemble)
-    ext = format.lower() if format.lower() in ("wav", "mp3", "flac", "ogg") else "wav"
-    return Response(
-        content=data,
-        media_type=media_type,
-        headers={"Content-Disposition": f'attachment; filename="candyecho-{job_id}.{ext}"'},
+    fmt = format.lower() if format.lower() in _AUDIO_MEDIA_TYPES else "wav"
+    out = await asyncio.to_thread(_assemble_audio, paths, fmt)
+    return FileResponse(
+        out,
+        media_type=_AUDIO_MEDIA_TYPES[fmt],
+        filename=f"candyecho-{job_id}.{fmt}",
+        background=BackgroundTask(out.unlink, missing_ok=True),
     )
+
+
+def _assemble_audio(paths: list[Path], fmt: str) -> Path:
+    """Join chunk files into one temp file, which the caller must delete.
+
+    FFmpeg streams the chunks from disk, so memory stays flat however long the
+    book is. Without the ``ffmpeg`` command the chunks are joined in memory,
+    which is only comfortable for shorter jobs.
+    """
+    fd, name = tempfile.mkstemp(suffix=f".{fmt}")
+    os.close(fd)
+    out = Path(name)
+    listing = out.with_suffix(".txt")
+    try:
+        ffmpeg = shutil.which("ffmpeg")
+        if ffmpeg:
+            # Inside single quotes the concat format escapes a quote as '\''.
+            quoted = (p.resolve().as_posix().replace("'", "'\\''") for p in paths)
+            listing.write_text("".join(f"file '{q}'\n" for q in quoted), encoding="utf-8")
+            # Chunks are already PCM, so WAV is a plain copy. RF64 lifts WAV's
+            # 4 GB ceiling (about 13 hours) and is only used past it.
+            codec = ["-c", "copy", "-rf64", "auto"] if fmt == "wav" else []
+            result = subprocess.run(
+                [ffmpeg, "-nostdin", "-y", "-loglevel", "error",
+                 "-f", "concat", "-safe", "0", "-i", str(listing), *codec, str(out)],
+                capture_output=True, text=True, errors="replace",
+            )
+            if result.returncode == 0:
+                return out
+            logger.warning(f"FFmpeg could not join the chunks, joining in memory: {result.stderr.strip()}")
+
+        audio = torch.cat([torchaudio.load(str(p))[0] for p in paths], dim=-1)
+        torchaudio.save(str(out), audio, 44100)
+        return out
+    except BaseException:
+        out.unlink(missing_ok=True)
+        raise
+    finally:
+        listing.unlink(missing_ok=True)
 
 
 @app.get("/jobs/{job_id}/subtitles")
@@ -850,7 +914,9 @@ async def resume_job(
             selector = None
             speaker_audio = None
             if settings.get("verify"):
-                selector = await asyncio.to_thread(get_selector, app.state, 0.10)
+                # Jobs saved before the threshold was recorded used the default.
+                threshold = float(settings.get("verify_threshold", DEFAULT_VERIFY_THRESHOLD))
+                selector = await asyncio.to_thread(get_selector, app.state, threshold)
                 speaker_audio = await asyncio.to_thread(_reference_audio, voice_manager, job.voice)
 
             continuation_audio = None
@@ -913,8 +979,11 @@ def _load_chunk_audio(job_manager: JobManager, job, index: int):
         return None
 
 
+DEFAULT_VERIFY_THRESHOLD = 0.10
+
+
 class GenerateRequest(BaseModel):
-    text: str = Field(..., min_length=1, max_length=100000)
+    text: str = Field(..., min_length=1, max_length=MAX_TEXT_CHARS)
     voice: str = Field(..., min_length=1)
     normalization_level: NormalizationLevel = Field("moderate")
     normalize_volume: bool = Field(False)
@@ -942,7 +1011,22 @@ class GenerateRequest(BaseModel):
     verify: bool = Field(False)
     candidates: int = Field(3, ge=1, le=8)
     max_rounds: int = Field(2, ge=1, le=5)
-    verify_threshold: float = Field(0.10, ge=0.0, le=1.0)
+    verify_threshold: float = Field(DEFAULT_VERIFY_THRESHOLD, ge=0.0, le=1.0)
+
+
+def _prepare_chunks(
+    text: str, cleaning: CleaningOptions | None, level: NormalizationLevel
+) -> list[str]:
+    """Run the text pipeline: clean, normalize, segment.
+
+    Cleaning comes first, so page furniture is gone and split sentences are
+    rejoined before the segmenter turns line breaks into pauses.
+    """
+    source_text = cleaning.apply(text) if cleaning else text
+    normalized_text = TextNormalizer(level=level).normalize(source_text)
+    chunks = segment_text(normalized_text)
+    logger.info(f"Prepared text ({len(text)} -> {len(normalized_text)} chars, {len(chunks)} chunks)")
+    return chunks
 
 
 @app.post("/generate")
@@ -970,19 +1054,11 @@ async def generate(
             # Get voice data
             speaker_latent, speaker_mask = voice_manager.get_voice(body.voice)
 
-            # Clean book/textbook text first: strip page furniture and rejoin
-            # sentences split across pages, before the segmenter turns line
-            # breaks into pauses.
-            source_text = body.cleaning.apply(body.text) if body.cleaning else body.text
-
-            # Normalize text for TTS (expand currencies, abbreviations, etc.)
-            normalizer = TextNormalizer(level=body.normalization_level)
-            normalized_text = normalizer.normalize(source_text)
-            logger.info(f"Normalized text ({len(body.text)} -> {len(normalized_text)} chars)")
-
-            # Segment text
-            text_chunks = segment_text(normalized_text)
-            logger.info(f"Created {len(text_chunks)} chunks")
+            # Off the event loop: a whole book takes seconds, which would
+            # otherwise freeze every other request.
+            text_chunks = await asyncio.to_thread(
+                _prepare_chunks, body.text, body.cleaning, body.normalization_level
+            )
 
             # Resolve advanced controls: an explicit seed reproduces a run; a
             # blank seed varies each time (and is reported back so it can be reused).
@@ -1027,6 +1103,7 @@ async def generate(
                     "verify": bool(selector),
                     "candidates": body.candidates if selector else 1,
                     "max_rounds": body.max_rounds if selector else 1,
+                    "verify_threshold": body.verify_threshold,
                     "normalize_volume": body.normalize_volume,
                     "clean_audio": body.clean_audio,
                     "gen_params": gen_params,
@@ -1132,6 +1209,14 @@ def _clean_audio_tensor(audio_cpu: torch.Tensor, sample_rate: int = 44100) -> to
         return audio_cpu
 
 
+_AUDIO_MEDIA_TYPES = {
+    "wav": "audio/wav",
+    "mp3": "audio/mpeg",
+    "flac": "audio/flac",
+    "ogg": "audio/ogg",
+}
+
+
 def _encode_audio(audio_cpu: torch.Tensor, fmt: str) -> tuple[bytes, str]:
     """Encode a [channels, samples] CPU tensor to audio bytes in the given format.
 
@@ -1139,13 +1224,7 @@ def _encode_audio(audio_cpu: torch.Tensor, fmt: str) -> tuple[bytes, str]:
     require the FFmpeg backend, which the project already depends on.
     """
     fmt = (fmt or "wav").lower()
-    media_types = {
-        "wav": "audio/wav",
-        "mp3": "audio/mpeg",
-        "flac": "audio/flac",
-        "ogg": "audio/ogg",
-    }
-    if fmt not in media_types:
+    if fmt not in _AUDIO_MEDIA_TYPES:
         fmt = "wav"
     # TorchCodec/torchaudio backends write to a path, not BytesIO.
     with tempfile.NamedTemporaryFile(suffix=f".{fmt}", delete=False) as tmp_file:
@@ -1153,7 +1232,7 @@ def _encode_audio(audio_cpu: torch.Tensor, fmt: str) -> tuple[bytes, str]:
     try:
         torchaudio.save(tmp_path, audio_cpu, 44100)
         with open(tmp_path, "rb") as f:
-            return f.read(), media_types[fmt]
+            return f.read(), _AUDIO_MEDIA_TYPES[fmt]
     finally:
         Path(tmp_path).unlink(missing_ok=True)
 
@@ -1228,9 +1307,9 @@ async def openai_audio_speech(
 
     speaker_latent, speaker_mask = voice_manager.get_voice(body.voice)
 
-    source_text = body.cleaning.apply(body.input) if body.cleaning else body.input
-    normalized_text = TextNormalizer(level=body.normalization_level).normalize(source_text)
-    text_chunks = segment_text(normalized_text)
+    text_chunks = await asyncio.to_thread(
+        _prepare_chunks, body.input, body.cleaning, body.normalization_level
+    )
     if not text_chunks:
         raise HTTPException(status_code=400, detail="No speakable text in input")
 

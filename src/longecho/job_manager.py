@@ -17,6 +17,7 @@ import os
 import re
 import secrets
 import shutil
+import threading
 import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -118,6 +119,9 @@ class JobManager:
     def __init__(self, root: Path | str = "jobs", audio_ext: str = "wav"):
         self.root = Path(root)
         self.audio_ext = audio_ext
+        # A disconnect can finish a job while a worker thread is still
+        # recording its last chunk; both write the same temp file.
+        self._save_lock = threading.Lock()
 
     # --- paths -----------------------------------------------------------
 
@@ -156,8 +160,9 @@ class JobManager:
         path = self.manifest_path(job.id)
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(job.as_dict(), indent=2), encoding="utf-8")
-        os.replace(tmp, path)
+        with self._save_lock:
+            tmp.write_text(json.dumps(job.as_dict(), indent=2), encoding="utf-8")
+            os.replace(tmp, path)
 
     def record_chunk(
         self,
@@ -214,7 +219,7 @@ class JobManager:
             chunks=chunks,
         )
 
-    def list_jobs(self, limit: int = 50) -> list[Job]:
+    def list_jobs(self, limit: int | None = 50) -> list[Job]:
         if not self.root.exists():
             return []
         jobs = []

@@ -120,10 +120,10 @@ def test_generate_validation_empty_text(mock_dependencies):
 
 def test_generate_validation_text_too_long(mock_dependencies):
     """Test that generate endpoint rejects text longer than max_length"""
-    from longecho.main import app
+    from longecho.main import MAX_TEXT_CHARS, app
 
     with TestClient(app) as client:
-        long_text = "a" * 100001
+        long_text = "a" * (MAX_TEXT_CHARS + 1)
         response = client.post("/generate", json={"text": long_text, "voice": "voice1"})
         assert response.status_code == 422
         data = response.json()
@@ -1173,3 +1173,129 @@ def test_resume_continues_from_the_first_pending_chunk(mock_dependencies, tmp_pa
     assert kwargs["start_index"] == 1
     assert kwargs["initial_previous_text"] == "chunk one"
     assert kwargs["initial_continuation_audio"] is not None
+
+
+def _tone_wav(seconds=0.5):
+    import torch
+    from longecho.main import _chunk_to_wav_bytes
+
+    return _chunk_to_wav_bytes(torch.full((1, 1, int(44100 * seconds)), 0.25))
+
+
+def test_import_and_generate_share_one_length_limit(mock_dependencies):
+    """A file that loads must also be accepted by /generate."""
+    from longecho.main import CleanTextRequest, GenerateRequest
+
+    with patch("longecho.main.MAX_TEXT_CHARS", 100):
+        from longecho.main import app
+        with TestClient(app) as client:
+            resp = client.post("/extract-text", files={"file": ("b.txt", b"a" * 101)})
+    assert resp.status_code == 413
+    assert "101 characters" in resp.json()["detail"]
+
+    novel = "a" * 1_000_000
+    assert GenerateRequest(text=novel, voice="v").text == novel
+    assert CleanTextRequest(text=novel).text == novel
+
+
+@pytest.mark.parametrize("have_ffmpeg", [True, False])
+@pytest.mark.parametrize("fmt", ["wav", "mp3"])
+def test_job_audio_joins_chunks(mock_dependencies, tmp_path, monkeypatch, have_ffmpeg, fmt):
+    import io
+    import shutil
+    import torchaudio
+
+    if have_ffmpeg and not shutil.which("ffmpeg"):
+        pytest.skip("ffmpeg command not installed")
+    if not have_ffmpeg:
+        monkeypatch.setattr("longecho.main.shutil.which", lambda _name: None)
+    # A quote in the path must not break FFmpeg's list file.
+    main_module, _ = _job_app(tmp_path / "it's here", monkeypatch)
+
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    monkeypatch.setattr("tempfile.tempdir", str(scratch))
+    with TestClient(main_module.app) as client:
+        manager = client.app.state.job_manager
+        job = manager.create(["a", "b", "c"], voice="voice1")
+        for i in range(3):
+            manager.record_chunk(job, i, _tone_wav(), duration=0.5)
+        resp = client.get(f"/jobs/{job.id}/audio?format={fmt}")
+
+    assert resp.status_code == 200
+    assert resp.headers["content-disposition"] == f'attachment; filename="candyecho-{job.id}.{fmt}"'
+    audio, rate = torchaudio.load(io.BytesIO(resp.content))
+    assert rate == 44100
+    # MP3 pads to whole frames; WAV must be sample-exact.
+    assert abs(audio.shape[-1] - 66150) <= (0 if fmt == "wav" else 5000)
+    assert not list(scratch.iterdir()), "temp files left behind"
+
+
+def test_resume_keeps_the_verify_threshold(mock_dependencies, tmp_path, monkeypatch):
+    import torch
+
+    main_module, _ = _job_app(tmp_path, monkeypatch)
+    vm = mock_dependencies['voice_manager']
+    vm.get_voice_names.return_value = ["voice1"]
+    vm.get_voice.return_value = (torch.randn(1, 10, 256), torch.ones(1, 10))
+    vm.get_voice_path.return_value = None
+    ag = mock_dependencies['audio_generator']
+    # The first run is cut short after one of its two chunks.
+    ag.generate_long_audio.side_effect = lambda *a, **k: (1, iter_chunks(1))
+
+    def iter_chunks(n):
+        for _ in range(n):
+            yield torch.randn(1, 1, 4410)
+
+    selector = Mock(transcribers=[], speaker_similarity=None)
+    with patch('longecho.main.get_selector', return_value=selector) as get_selector, \
+         patch('longecho.main.segment_text', return_value=["one", "two"]):
+        with TestClient(main_module.app) as client:
+            client.post("/generate", json={
+                "text": "hi", "voice": "voice1", "verify": True, "verify_threshold": 0.03,
+            })
+            job = client.app.state.job_manager.list_jobs()[0]
+            assert not job.complete
+            assert client.post(f"/jobs/{job.id}/resume").status_code == 200
+
+    assert [call.args[1] for call in get_selector.call_args_list] == [0.03, 0.03]
+
+
+@pytest.mark.parametrize("consumed,status", [(1, "stopped"), (2, "complete")])
+def test_disconnect_does_not_leave_a_job_running(tmp_path, consumed, status):
+    """Closing the tab abandons the stream; the batch must not say 'running'."""
+    import asyncio
+    import torch
+    from longecho.job_manager import JobManager
+    from longecho.main import _stream_chunks
+
+    manager = JobManager(root=tmp_path)
+    job = manager.create(["one", "two"], voice="v")
+    generator = Mock()
+    generator.generate_long_audio.return_value = (1, (torch.zeros(1, 1, 441) for _ in range(2)))
+
+    async def run():
+        stream = _stream_chunks(
+            audio_generator=generator, job=job, job_manager=manager,
+            speaker_latent=None, speaker_mask=None, seed=0, gen_params={},
+            selector=None, speaker_audio=None, num_candidates=1, max_rounds=1,
+            normalize_volume=False, clean_audio=False,
+        )
+        seen = 0
+        async for event in stream:
+            seen += '"chunk"' in event
+            if seen == consumed:
+                break
+        await stream.aclose()
+
+    asyncio.run(run())
+    assert manager.load(job.id).status == status
+
+
+def test_startup_marks_crashed_jobs_as_stopped(mock_dependencies, tmp_path, monkeypatch):
+    main_module, manager = _job_app(tmp_path, monkeypatch)
+    job = manager.create(["one", "two"], voice="v")
+    assert manager.load(job.id).status == "running"
+    with TestClient(main_module.app):
+        pass
+    assert manager.load(job.id).status == "stopped"

@@ -225,11 +225,12 @@ Before generation, text is normalized for better TTS output:
 
 - **Currencies**: `$5M` → "5 million dollars", `$99.99` → "99 dollars and 99 cents"
 - **Abbreviations**: `Dr.` → "Doctor", `etc.` → "etcetera", `vs.` → "versus"
+- **`St.`**: "Saint" before a name (`St. Louis`), "Street" after one (`Main St.`)
 - **Parentheses**: Content is preserved but parens removed — Echo-TTS uses WhisperD format where text in parentheses denotes sound effects rather than speech
 
 Two normalization levels available via API:
 - `moderate` (default): Normalize currencies and abbreviations, preserve plain numbers
-- `full`: Also convert numbers to words
+- `full`: Also convert numbers to words (`1,250` → "one thousand two hundred fifty", `3.14` → "three point one four"). A bare number above 999, such as `1984`, stays as digits because it may be a year.
 
 ### Text Segmentation
 
@@ -309,6 +310,10 @@ Every generation is written to disk as it runs — one file per chunk plus a
 manifest under `jobs/<id>/`. Closing the tab, refreshing, or losing power no
 longer destroys the work, and assembling the final file happens server-side, so
 a multi-hour book is no longer limited by what the browser can hold in memory.
+Text can be up to 5 million characters. The in-page player keeps the first two
+hours; everything after that is saved to the batch, and **Download** fetches the
+whole thing. Joining a long book needs the `ffmpeg` command on your PATH (it
+ships with the FFmpeg build above); without it the audio is joined in memory.
 
 The **🗄️ Saved batches** panel lists everything with a download for WAV, MP3 or
 SRT. An unfinished batch gets a **Resume** button: generation restarts at the
