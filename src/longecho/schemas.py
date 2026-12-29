@@ -223,3 +223,13 @@ class QueueRequest(BaseModel):
     chapter_ids: list[str] | None = None
     settings: GenerationSettings
     restart: bool = False
+
+
+class ChooseClipsRequest(BaseModel):
+    key: str = Field(..., max_length=100)
+
+
+class SaveClipsRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=80)
+    # Clip ids, the main one first.
+    clips: list[str] = Field(..., min_length=1, max_length=8)

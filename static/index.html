@@ -429,6 +429,46 @@
             </div>
         </details>
 
+        <details id="clipsPanel" class="api-instructions">
+            <summary>🔎 Find the best clips for a voice</summary>
+            <div class="api-body">
+                <p class="muted">Give it recordings of one person, from a few clips to many hours. It cuts out the clean parts, then has Drama 3 speak from each one and measures the result. It runs in the background, so you can close this tab. At the end you pick the winner by ear.</p>
+                <p class="book-actions">
+                    <button type="button" id="clipChoose" class="mini-btn">🎙 Choose recordings</button>
+                    <input type="file" id="clipFiles" multiple hidden accept="audio/*,video/*,.mkv,.m4b,.opus,.flac">
+                    <span id="clipFilesChosen" class="adv-hint"></span>
+                </p>
+                <div class="book-row">
+                    <input type="text" id="clipName" maxlength="80" placeholder="Name of the voice" aria-label="Name of the voice">
+                </div>
+                <label class="option-toggle">
+                    <input type="checkbox" id="clipThorough">
+                    <span>Thorough <small>— twice the clips and twice the takes of each. About three times as long; good overnight.</small></span>
+                </label>
+                <details class="clip-lines">
+                    <summary>Lines to test with</summary>
+                    <p class="adv-hint">One per line, up to five. Sentences from your own book give the truest answer, and direction tags work. Leave empty for a narration line, a conversation and an outburst.</p>
+                    <textarea id="clipLines" rows="4" aria-label="Lines to test with"></textarea>
+                </details>
+                <p class="book-actions"><button type="button" id="clipStart" class="mini-btn queue-all">🔎 Find the best clips</button></p>
+
+                <select id="clipSearches" aria-label="Earlier searches" hidden></select>
+                <div id="clipStatus" class="queue-bar" hidden>
+                    <div class="queue-top">
+                        <span id="clipState" class="queue-state" aria-live="polite"></span>
+                        <span class="chapter-actions">
+                            <button type="button" id="clipStop" class="mini-btn" hidden>⏹ Stop</button>
+                            <button type="button" id="clipResume" class="mini-btn" hidden>▶ Continue</button>
+                            <button type="button" id="clipDelete" class="mini-btn" title="Delete this search and its copy of the recordings" hidden>🗑</button>
+                        </span>
+                    </div>
+                    <p id="clipSummary" class="adv-hint"></p>
+                    <div id="clipTrack" class="engine-bar" hidden><div id="clipFill" class="engine-bar-fill"></div></div>
+                </div>
+                <div id="clipResults"></div>
+            </div>
+        </details>
+
         <details id="booksPanel" class="api-instructions">
             <summary>📚 Books &amp; chapters <span id="queueBadge" class="jobs-count"></span></summary>
             <div class="api-body">
@@ -540,6 +580,7 @@
     <script src="/static/js/jobs.js"></script>
     <script src="/static/js/engines.js"></script>
     <script src="/static/js/books.js"></script>
+    <script src="/static/js/clips.js"></script>
     <script src="/static/js/main.js"></script>
 </body>
 </html>

@@ -16,7 +16,6 @@ from typing import Any, AsyncGenerator
 import torch
 
 from .engines import ECHO_KEY, ECHO_SAMPLE_RATE, Engine
-from .model_store import ModelStore
 from .remote_engines import EngineError, wav_to_tensor
 from .schemas import DEFAULT_VERIFY_THRESHOLD
 from .take_verification import VERIFY_DEVICE, get_selector, reference_audio_for
@@ -114,6 +113,33 @@ async def _clip_for(app_state, voice_manager: VoiceManager, voice_name: str) -> 
     yield ReferenceClip(wav_bytes=clip, transcript=transcript, name=voice_name)
 
 
+async def ensure_server(app_state, engine: Engine) -> AsyncGenerator[dict, None]:
+    """Get a remote engine's server running, reporting the wait.
+
+    Raises ``EngineError`` with a user-facing message if it cannot run.
+    """
+    if await asyncio.to_thread(engine.server.is_healthy):
+        return
+    _require_download(app_state, engine)
+    yield {
+        "type": "status",
+        "message": f"Starting the {engine.label} server. Loading the model can "
+                   "take a few minutes...",
+    }
+    try:
+        await asyncio.to_thread(engine.server.wait_ready)
+    except RuntimeError as e:
+        raise EngineError(str(e)) from e
+
+
+def _require_download(app_state, engine: Engine) -> None:
+    if not app_state.model_store.is_ready(engine.model_key):
+        raise EngineError(
+            f"{engine.label} is not downloaded yet. Pick it in the Engine section "
+            "and press Download."
+        )
+
+
 async def prepare_remote_engine(
     app_state,
     engine: Engine,
@@ -128,13 +154,9 @@ async def prepare_remote_engine(
     and leaves the ``VoiceReference`` in ``out["reference"]``. Raises
     ``EngineError`` with a user-facing message if the engine cannot be used.
     """
-    store: ModelStore = app_state.model_store
-    server_up = await asyncio.to_thread(engine.server.is_healthy)
-    if not server_up and not store.is_ready(engine.model_key):
-        raise EngineError(
-            f"{engine.label} is not downloaded yet. Pick it in the Engine section "
-            "and press Download."
-        )
+    # Before transcribing anything: a missing download is the first thing to say.
+    if not await asyncio.to_thread(engine.server.is_healthy):
+        _require_download(app_state, engine)
 
     main: ReferenceClip | None = None
     async for item in _clip_for(app_state, voice_manager, voice_name):
@@ -157,16 +179,8 @@ async def prepare_remote_engine(
             else:
                 yield item
 
-    if not server_up:
-        yield {
-            "type": "status",
-            "message": f"Starting the {engine.label} server. Loading the model can "
-                       "take a few minutes...",
-        }
-        try:
-            await asyncio.to_thread(engine.server.wait_ready)
-        except RuntimeError as e:
-            raise EngineError(str(e)) from e
+    async for event in ensure_server(app_state, engine):
+        yield event
 
     out["reference"] = VoiceReference(
         name=voice_name,

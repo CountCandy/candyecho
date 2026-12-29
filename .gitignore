@@ -18,6 +18,7 @@ docs/
 dogfood-output/
 jobs/
 books/
+clip_finder/
 
 # Optional engines: downloaded weights, server logs, local launch overrides
 models/

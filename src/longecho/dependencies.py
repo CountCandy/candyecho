@@ -4,6 +4,7 @@ from fastapi import Request
 from .audio_generator import AudioGenerator
 from .book_store import BookStore
 from .chapter_queue import ChapterQueue
+from .clip_finder import ClipFinder
 from .job_manager import JobManager
 from .storyteller_export import Exporter
 from .voice_event_broadcaster import VoiceEventBroadcaster
@@ -36,3 +37,7 @@ def get_queue(request: Request) -> ChapterQueue:
 
 def get_exporter(request: Request) -> Exporter:
     return request.app.state.exporter
+
+
+def get_clip_finder(request: Request) -> ClipFinder:
+    return request.app.state.clip_finder

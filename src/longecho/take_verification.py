@@ -111,6 +111,33 @@ def get_speaker_similarity(app_state):
     return similarity
 
 
+def get_cross_checker(app_state):
+    """The CTC transcriber on its own, shared with best-of-N when that is loaded.
+
+    None when it is switched off or cannot be loaded: a second opinion is worth
+    having, not worth failing for.
+    """
+    model_id = _model_or_none(_VERIFY_CTC)
+    if model_id is None:
+        return None
+    selector = getattr(app_state, "selector", None)
+    for transcriber in selector.transcribers if selector is not None else ():
+        if transcriber.name == model_id.rsplit("/", 1)[-1]:
+            return transcriber
+    checker = getattr(app_state, "cross_checker", None)
+    if checker is not None:
+        return checker
+    with _verifier_lock:
+        try:
+            from .transcript_verifier import CTCTranscriber
+
+            app_state.cross_checker = CTCTranscriber(model_id, device=VERIFY_DEVICE)
+        except Exception as e:
+            logger.warning(f"Transcripts will not be cross-checked: {e}")
+            return None
+    return app_state.cross_checker
+
+
 def describe_models(app_state) -> dict:
     """Which models are configured, and which of them actually loaded."""
     selector = getattr(app_state, "selector", None)

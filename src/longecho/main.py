@@ -18,12 +18,13 @@ from longecho._vendor.echo_tts import (
 from .audio_generator import AudioGenerator
 from .book_store import BookStore
 from .chapter_queue import ChapterQueue
+from .clip_finder import ClipFinder, SearchStore
 from .dependencies import get_voice_manager
 from .engines import build_engines
 from .file_watcher import FileWatcher
 from .job_manager import STATUS_COMPLETE, STATUS_RUNNING, STATUS_STOPPED, JobManager
 from .model_store import ModelStore
-from .routes import audition, books, engines, generate, jobs, openai_api, text, voices
+from .routes import audition, books, clip_finder, engines, generate, jobs, openai_api, text, voices
 from .settings import Settings
 from .storyteller_export import Exporter
 from .voice_event_broadcaster import VoiceEventBroadcaster
@@ -44,9 +45,11 @@ for _noisy in ("httpx", "httpx2", "httpcore", "httpcore2"):
 class _QuietStatusPolls(logging.Filter):
     """Keep routine status polls out of the access log."""
 
+    _POLLS = ('"GET /engines ', '"GET /queue ', '"GET /clip-finder')
+
     def filter(self, record: logging.LogRecord) -> bool:
         message = record.getMessage()
-        return '"GET /engines ' not in message and '"GET /queue ' not in message
+        return not any(poll in message for poll in self._POLLS)
 
 
 logging.getLogger("uvicorn.access").addFilter(_QuietStatusPolls())
@@ -125,6 +128,9 @@ async def lifespan(app: FastAPI):
     app.state.chapter_queue = ChapterQueue(app.state, app.state.books, books_dir / "queue.json")
     app.state.chapter_queue.start()
     app.state.exporter = Exporter(app.state.books, app.state.job_manager)
+
+    clips_dir = Path(os.environ.get("CANDYECHO_CLIPS_DIR", "clip_finder"))
+    app.state.clip_finder = ClipFinder(app.state, SearchStore(clips_dir))
 
     # Create callback for new voice files
     async def on_new_voice_file(wav_path: Path):
@@ -227,6 +233,7 @@ async def lifespan(app: FastAPI):
     # First, while its engine is still there to stop cleanly.
     await app.state.chapter_queue.close()
     await app.state.exporter.close()
+    await app.state.clip_finder.close()
 
     # Stop file watcher
     if hasattr(app.state, 'file_watcher'):
@@ -250,7 +257,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="CandyEcho", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory="static"), name="static")
-for module in (voices, text, engines, audition, generate, jobs, books, openai_api):
+for module in (voices, text, engines, audition, clip_finder, generate, jobs, books, openai_api):
     app.include_router(module.router)
 
 

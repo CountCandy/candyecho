@@ -9,6 +9,8 @@ import torch
 
 from longecho._vendor.echo_tts import load_audio, get_speaker_latent_and_mask
 
+from .files import write_atomic
+
 logger = logging.getLogger(__name__)
 
 
@@ -215,6 +217,20 @@ class VoiceManager:
         logger.info(f"Added voice '{voice_name}': latent shape {speaker_latent.shape}")
 
         return voice_name
+
+    def install_voice(self, voice_name: str, wav: bytes) -> None:
+        """Save a clip into the library as a new voice, ready to use.
+
+        Written whole and then moved into place, which the directory watcher
+        ignores, so the voice is processed once. Raises if it cannot be processed.
+        """
+        wav_path = self.voice_dir / f"{voice_name}.wav"
+        write_atomic(wav_path, wav)
+        try:
+            self.add_voice(wav_path)
+        except Exception:
+            wav_path.unlink(missing_ok=True)
+            raise
 
     def remove_voice(self, voice_name: str) -> bool:
         """

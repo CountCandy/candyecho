@@ -57,12 +57,14 @@ from echo_tts import load_model_from_hf
 src/longecho/
 ├── main.py                     # App startup (lifespan), web page, router wiring
 ├── routes/                     # HTTP endpoints: voices, text, engines, audition,
-│                               #   generate, jobs, books, openai_api
+│                               #   clip_finder, generate, jobs, books, openai_api
 ├── dependencies.py             # FastAPI dependencies (objects on app.state)
 ├── schemas.py                  # Request bodies, MAX_TEXT_CHARS
 ├── sse.py                      # Server-sent event formatting
 ├── files.py                    # Atomic saves that survive Windows file locks (stdlib only)
 ├── generation.py               # generate_text, continue_job, run_job: text -> audio on disk (no HTTP)
+├── clip_analysis.py            # Cutting recordings into clips, measuring them (numpy only)
+├── clip_finder.py              # Background search for the clips that clone best
 ├── chapters.py                 # Splitting plain text into chapters (stdlib only)
 ├── book_store.py               # Books and chapter scripts on disk (stdlib only)
 ├── chapter_queue.py            # Background worker that narrates chapters
@@ -153,6 +155,16 @@ uv run pytest tests/test_model_store.py tests/test_engine_servers.py tests/test_
   export for real.
 - **Echo stops the running generation when a new one starts.** The queue relies on
   that: it waits for Echo to be idle, then continues the interrupted chapter.
+
+## Clip Finder
+
+- **Clips are judged by the engine's output**, not by how nice the recording is.
+  Recording quality only decides which clips are worth auditioning.
+- **The user's ear decides.** The page must not show scores, or anything else that
+  gives an option away, before a choice is made.
+- Every trial uses the same lines and seeds, so that only the clips differ.
+- Its steps run on a worker thread and are resumable: save after each one, call
+  `_report` often (it is also what notices a stop).
 
 ## Text Pipeline
 

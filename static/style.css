@@ -2247,3 +2247,64 @@ button:disabled {
         grid-row: 2;
     }
 }
+
+/* --- Clip finder --- */
+.clip-lines {
+    margin: 8px 0;
+    font-size: 13px;
+}
+
+.clip-lines summary,
+.clip-list summary {
+    cursor: pointer;
+    color: var(--text-secondary);
+}
+
+.clip-list {
+    margin-top: 14px;
+    font-size: 13px;
+}
+
+.blind-line,
+.clip-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 0;
+}
+
+.blind-text {
+    flex: 1;
+    font-size: 14px;
+    color: var(--text-primary);
+}
+
+.blind-play {
+    min-width: 38px;
+    font-weight: 600;
+}
+
+.mini-btn.playing {
+    border-color: var(--focus-color);
+    box-shadow: 0 0 0 2px var(--focus-glow);
+}
+
+.blind-test .chosen td {
+    color: var(--text-primary);
+    font-weight: 600;
+}
+
+.clip-row input[type="checkbox"] {
+    width: auto;
+    margin: 0;
+}
+
+.clip-row .job-chunk-text {
+    flex: 1;
+    min-width: 0;
+}
+
+.clip-save-name {
+    flex: 0 1 220px;
+    border-color: var(--input-border);
+}
