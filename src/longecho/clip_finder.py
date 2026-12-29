@@ -34,7 +34,14 @@ import numpy as np
 import torch
 
 from .audio_output import chunk_to_wav_bytes
-from .clip_analysis import SAMPLE_RATE, Measures, find_clips, recording_score
+from .clip_analysis import (
+    MAX_SECONDS,
+    MIN_WHOLE_SECONDS,
+    SAMPLE_RATE,
+    Measures,
+    find_clips,
+    recording_score,
+)
 from .drama_markup import strip_drama_markup
 from .engine_setup import ensure_server, get_reference_transcriber
 from .engines import Engine
@@ -129,7 +136,9 @@ class Search:
     depth: str                  # "quick" or "thorough"
     lines: list[str]
     seed: int
-    sources: list[dict] = field(default_factory=list)   # {name, seconds}
+    # {name, seconds}, and for a clip of the voice library {voice, transcript}. ``problem``
+    # says why nothing of a source was used.
+    sources: list[dict] = field(default_factory=list)
     state: str = RUNNING
     error: str | None = None
     found: dict = field(default_factory=dict)           # counts, for the summary
@@ -145,6 +154,18 @@ class Search:
 
     def trial(self, key: str) -> Trial | None:
         return next((t for t in self.trials if t.key == key), None)
+
+    def library_voice(self, clip: Clip) -> str | None:
+        """The voice this clip is, if it is one as it stands and not cut from a longer one."""
+        source = self.sources[clip.source]
+        return source.get("voice") if (source["seconds"] or 0) <= MAX_SECONDS else None
+
+    def note_left_out(self, clips: list[Clip], problem: str) -> None:
+        """Say what was wrong with the sources that these dropped clips were the last of."""
+        used = {c.source for c in self.clips}
+        for clip in clips:
+            if clip.source not in used:
+                self.sources[clip.source].setdefault("problem", problem)
 
     @property
     def shortlist(self) -> list[Clip]:
@@ -388,7 +409,11 @@ class ClipFinder:
                 self._process = None
                 if self._stop.is_set():
                     raise Stopped
-                if code != 0 or not target.exists():
+                if source.get("voice") and (code != 0 or not target.exists()):
+                    # One bad file should not spoil a search through forty.
+                    source["problem"] = "could not be read"
+                    target.write_bytes(b"")
+                elif code != 0 or not target.exists():
                     log.seek(0)
                     raise EngineError(f"Could not read {source['name']}: {log.read().strip()[-200:]}")
             source["seconds"] = round(target.stat().st_size / 2 / SAMPLE_RATE, 1)
@@ -400,11 +425,13 @@ class ClipFinder:
         total = 0
         for i, source in enumerate(search.sources):
             self._report(f"Looking for clean clips in {source['name']}", i, len(search.sources))
+            before, worst = len(kept), None
             for span in find_clips(self.store.samples(search.id, i)):
                 total += 1
                 problem = span.measures.problem
                 if problem:
                     problems[problem] = problems.get(problem, 0) + 1
+                    worst = problem
                     continue
                 kept.append(Clip(
                     id=f"c{len(kept) + 1}", source=i,
@@ -412,9 +439,17 @@ class ClipFinder:
                     measures=asdict(span.measures),
                     score=recording_score(span.measures, span.seconds),
                 ))
+            if len(kept) == before:
+                short = (source["seconds"] or 0) <= MAX_SECONDS
+                source.setdefault("problem", worst or (
+                    f"less than {MIN_WHOLE_SECONDS:.0f} seconds of speech" if short
+                    else "no stretch of 10 seconds between pauses"
+                ))
         search.found = {"cut": total, "problems": problems}
         if not kept:
-            why = ", ".join(f"{n} with {p}" for p, n in problems.items()) or "no stretch of 10 seconds between pauses"
+            why = ", ".join(f"{n} with {p}" for p, n in problems.items()) or ", ".join(
+                dict.fromkeys(s["problem"] for s in search.sources)
+            )
             raise EngineError(f"No usable clip was found ({why}). Try a cleaner or longer recording.")
         search.clips = kept
 
@@ -450,9 +485,11 @@ class ClipFinder:
             if is_same and min(score(target, first), score(target, second)) >= SAME_SPEAKER - 0.05:
                 kept.append(clip)
         search.found["other_speaker"] = len(clips) - len(kept)
+        dropped = [c for c in clips if c not in kept]
         if not kept:
             raise EngineError("No clip has a single, consistent speaker. Try recordings of one person.")
         search.clips = kept
+        search.note_left_out(dropped, "another or mixed voice")
         search.target = target.tolist()
 
     def _transcribe(self, search: Search) -> None:
@@ -465,7 +502,9 @@ class ClipFinder:
         for n, clip in enumerate(clips):
             self._report("Transcribing the best clips", n, len(clips))
             audio = _tensor(self.store.clip_samples(search.id, clip))
-            text = " ".join((transcriber.transcribe(audio, SAMPLE_RATE) or "").split())
+            # A library clip may have a transcript already, perhaps corrected by hand.
+            known = search.library_voice(clip) and search.sources[clip.source].get("transcript")
+            text = " ".join((known or transcriber.transcribe(audio, SAMPLE_RATE) or "").split())
             words = normalize_for_scoring(text)
             if len(words) < clip.seconds:       # under a word a second is not speech
                 unclear += 1
@@ -485,6 +524,9 @@ class ClipFinder:
         if not any(c.transcript for c in clips):
             raise EngineError("The speech in these recordings could not be transcribed reliably.")
         search.clips = [c for c in clips if c.transcript]
+        search.note_left_out(
+            [c for c in clips if not c.transcript], "unclear speech, or a transcript that does not match"
+        )
 
     # --- auditions -------------------------------------------------------
 
@@ -605,6 +647,7 @@ def describe(search: Search, finder: ClipFinder) -> dict:
             {
                 "id": c.id, "seconds": round(c.seconds, 1), "start": c.start,
                 "source": search.sources[c.source]["name"], "score": c.score,
+                "voice": search.library_voice(c),
                 "snr_db": Measures(**c.measures).snr_db, "transcript": c.transcript,
                 "solo": t.score if (t := search.trial(c.id)) else None,
             }

@@ -17,6 +17,7 @@ from ..clip_finder import (
     MAX_LINES,
     RUNNING,
     TAKES,
+    Clip,
     ClipFinder,
     Search,
     describe,
@@ -31,6 +32,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 MAX_FILES = 50
+MAX_LIBRARY_CLIPS = 200
 MAX_LINE_CHARS = 400
 _COPY_BYTES = 4 * 1024 * 1024
 
@@ -63,14 +65,19 @@ async def list_searches(finder: ClipFinder = Depends(get_clip_finder)):
 @router.post("/clip-finder")
 async def start_search(
     request: Request,
-    files: list[UploadFile] = File(...),
+    files: list[UploadFile] = File([]),
+    voices: list[str] = Form([]),
     name: str = Form(..., min_length=1, max_length=80),
     engine: str = Form("drama3"),
     depth: str = Form("quick"),
     lines: str = Form(""),
     finder: ClipFinder = Depends(get_clip_finder),
+    voice_manager: VoiceManager = Depends(get_voice_manager),
 ):
-    """Upload recordings of one speaker and start looking for the best clips.
+    """Start looking for the best clips of one speaker.
+
+    From ``files``, which are recordings to upload, and ``voices``, which are clips
+    that are in the voice library already. Library clips are copied, not changed.
 
     ``lines`` are the sentences to audition with, one per line. It runs in the
     background; the page can be closed.
@@ -82,6 +89,14 @@ async def start_search(
         raise HTTPException(status_code=400, detail=f"Unknown depth '{depth}'")
     if not sanitize_voice_name(name):
         raise HTTPException(status_code=400, detail="Invalid or empty voice name")
+    voices = list(dict.fromkeys(voices))
+    if not files and not voices:
+        raise HTTPException(status_code=400, detail="Choose recordings or clips to search through")
+    if len(voices) > MAX_LIBRARY_CLIPS:
+        raise HTTPException(status_code=400, detail=f"At most {MAX_LIBRARY_CLIPS} library clips at a time")
+    paths = [voice_manager.get_voice_path(voice) for voice in voices]
+    if None in paths:
+        raise HTTPException(status_code=404, detail=f"Voice '{voices[paths.index(None)]}' not found")
     if len(files) > MAX_FILES:
         raise HTTPException(status_code=400, detail=f"At most {MAX_FILES} files at a time")
     for file in files:
@@ -97,7 +112,13 @@ async def start_search(
         depth=depth,
         lines=wanted[:MAX_LINES] or list(DEFAULT_LINES),
         seed=random.randint(0, 1_000_000_000),
-        sources=[{"name": PurePath(f.filename).name, "seconds": None} for f in files],
+        sources=[{"name": PurePath(f.filename).name, "seconds": None} for f in files] + [
+            {
+                "name": voice, "seconds": None, "voice": voice,
+                "transcript": request.app.state.transcripts.get(voice),
+            }
+            for voice in voices
+        ],
     )
 
     def store_uploads() -> None:
@@ -108,6 +129,8 @@ async def start_search(
                 path = finder.store.upload_path(search.id, i, PurePath(file.filename).suffix.lower())
                 with open(path, "wb") as out:
                     shutil.copyfileobj(file.file, out, _COPY_BYTES)
+            for i, path in enumerate(paths, len(files)):
+                shutil.copyfile(path, finder.store.upload_path(search.id, i, ".wav"))
         except OSError:
             shutil.rmtree(folder, ignore_errors=True)
             raise
@@ -190,6 +213,22 @@ async def choose(
     return describe(search, finder)
 
 
+async def _save_as_set(request: Request, name: str, clips: list[Clip], names: list[str]) -> dict:
+    sets, transcripts = request.app.state.books.voice_sets, request.app.state.transcripts
+    if any(s.name.casefold() == name.casefold() for s in sets.list()):
+        raise HTTPException(
+            status_code=409, detail=f"There is already a voice set called '{name}'. Choose another name."
+        )
+
+    def save() -> str:
+        for voice, clip in zip(names, clips):
+            if not transcripts.get(voice):
+                transcripts.set(voice, clip.transcript or "")
+        return sets.put(name, names[0], names[1:]).choice
+
+    return {"voices": names, "voice_set": await asyncio.to_thread(save)}
+
+
 @router.post("/clip-finder/{search_id}/save")
 async def save_clips(
     search_id: str,
@@ -199,9 +238,10 @@ async def save_clips(
     voice_manager: VoiceManager = Depends(get_voice_manager),
     voice_broadcaster: VoiceEventBroadcaster = Depends(get_voice_broadcaster),
 ):
-    """Add clips to the voice library, with their transcripts.
+    """Save clips as a voice.
 
-    The first clip becomes the voice ``name``; further ones become ``name 2``,
+    Clips that are in the library already become a voice set of that name. Others are
+    added to the library with their transcripts. The first clip becomes the voice ``name``; further ones become ``name 2``,
     ``name 3`` and are meant to be used as its extra reference clips.
     """
     search = await _load(finder, search_id)
@@ -212,6 +252,9 @@ async def save_clips(
         clips = [search.clip(clip_id) for clip_id in dict.fromkeys(body.clips)]
     except StopIteration:
         raise HTTPException(status_code=404, detail="Clip not found")
+    in_library = [search.library_voice(clip) for clip in clips]
+    if set(in_library) <= set(voice_manager.get_voice_names()):
+        return await _save_as_set(request, body.name.strip(), clips, in_library)
     names = [base if n == 1 else f"{base} {n}" for n in range(1, len(clips) + 1)]
     taken = set(voice_manager.get_voice_names())
     clash = next((n for n in names if n in taken), None)

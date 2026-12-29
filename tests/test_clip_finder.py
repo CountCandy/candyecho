@@ -267,6 +267,103 @@ def test_the_winner_is_chosen_by_what_the_engine_makes_of_it(tmp_path, monkeypat
         assert http.post(f"{url}/save", json={"name": "mina", "clips": ["c3"]}).status_code == 409
 
 
+def spoken_line(seconds, noise=0.0003, **kwargs):
+    """A short clip: two phrases, and between them a pause to hear the room in."""
+    pause = np.zeros(int(0.6 * SAMPLE_RATE))
+    audio = np.concatenate([phrase(seconds / 2, **kwargs), pause, phrase(seconds / 2, **kwargs)])
+    return pcm(audio + RNG.normal(0, noise, len(audio)))
+
+
+def with_library(http, folder, clips):
+    """Put {name: samples} into the voice library."""
+    folder.mkdir(exist_ok=True)
+    for name, samples in clips.items():
+        (folder / f"{name}.wav").write_bytes(samples if isinstance(samples, bytes) else wav_bytes(samples))
+    http.voices.get_voice_names.return_value = list(clips)
+    http.voices.get_voice_path.side_effect = lambda n: folder / f"{n}.wav" if n in clips else None
+
+
+def from_library(http, *names, **form):
+    return http.post("/clip-finder", data={"name": "Mina", "voices": names, "lines": "One line.", **form})
+
+
+@needs_ffmpeg
+def test_library_clips_are_tried_whole_and_saved_as_a_set(tmp_path, monkeypatch):
+    drama = FakeDrama()
+    drama.drift = {"c2": 0.0, "c1": 0.1}
+    with app_with(tmp_path, monkeypatch, drama) as http:
+        library = tmp_path / "library"
+        good = {f"mina {n}": spoken_line(6 + n) for n in range(1, 4)}
+        with_library(http, library, {
+            **good,
+            "mina hum": spoken_line(8, noise=0.06),
+            "mina hey": spoken_line(2),
+            "guest": spoken_line(9, level=0.6),
+            "broken": b"not a sound",
+            "not asked for": good["mina 1"],
+        })
+        before = {p.name: p.read_bytes() for p in library.iterdir()}
+        transcripts = http.app.state.transcripts
+        by_hand = "Every word in this one was checked by hand, down to the name of Caria Manor, and it is long enough."
+        transcripts.set("mina 1", by_hand)
+
+        class Listener(FakeListener):
+            def transcribe(self, audio, rate):
+                return getattr(audio, "says", by_hand)
+
+        with patch("longecho.clip_finder.get_cross_checker", return_value=Listener()):
+            started = from_library(http, *good, "mina hum", "mina hey", "guest", "broken")
+            assert started.status_code == 200, started.text
+            search = finished(http, started.json()["id"])
+        # The checker hears what was typed for mina 1, and not what was heard for the others.
+        assert search["state"] == "done", search["error"]
+        assert {c["voice"]: c["transcript"] for c in search["clips"]} == {"mina 1": by_hand}
+        problems = {s["name"]: s.get("problem") for s in search["sources"]}
+        assert problems["mina 1"] is None
+        assert "background noise" in problems["mina hum"] and "4 seconds" in problems["mina hey"]
+        assert "another" in problems["guest"] and "read" in problems["broken"] and "transcript" in problems["mina 2"]
+        assert "not asked for" not in problems
+
+        search = finished(http, from_library(http, "mina 2", "mina 3").json()["id"])
+        ids = {c["voice"]: c["id"] for c in search["clips"]}
+        url = f"/clip-finder/{search['id']}/save"
+        saved = http.post(url, json={"name": "Mina, best", "clips": [ids["mina 3"], ids["mina 2"]]}).json()
+        assert saved["voices"] == ["mina 3", "mina 2"]
+        kept = http.get("/voice-sets").json()["voice_sets"]
+        assert [(s["name"], s["voice"], s["extra_voices"]) for s in kept] == [("Mina, best", "mina 3", ["mina 2"])]
+        assert transcripts.get("mina 3").startswith("This is what") and transcripts.get("mina 1") == by_hand
+        assert http.post(url, json={"name": "mina, BEST", "clips": [ids["mina 2"]]}).status_code == 409
+        http.voices.install_voice.assert_not_called()
+        assert {p.name: p.read_bytes() for p in library.iterdir()} == before
+
+        # Gone from the library since: the search has its own copy to save from.
+        http.voices.get_voice_names.return_value = ["mina 2"]
+        again = http.post(url, json={"name": "Rescued", "clips": [ids["mina 3"]]}).json()
+        assert again["voices"] == ["Rescued"] and "voice_set" not in again
+
+
+@needs_ffmpeg
+def test_library_clips_and_recordings_go_together(tmp_path, monkeypatch):
+    with app_with(tmp_path, monkeypatch, FakeDrama()) as http:
+        with_library(http, tmp_path / "library", {"mina": recording(1.0)})      # too long to be one clip
+        search = finished(http, http.post(
+            "/clip-finder", files=[("files", ("talk.wav", wav_bytes(recording(1.0))))],
+            data={"name": "Mina", "voices": ["mina"], "lines": "One line."},
+        ).json()["id"])
+        assert search["state"] == "done", search["error"]
+        assert {c["source"] for c in search["clips"]} == {"talk.wav", "mina"}
+        assert {c["voice"] for c in search["clips"]} == {None}
+
+
+def test_a_search_needs_something_to_search(tmp_path, monkeypatch):
+    with app_with(tmp_path, monkeypatch, FakeDrama()) as http:
+        with_library(http, tmp_path / "library", {"mina": b""})
+        assert http.post("/clip-finder", data={"name": "Mina"}).status_code == 400
+        assert from_library(http, "nobody").status_code == 404
+        assert from_library(http, *(f"v{n}" for n in range(201))).status_code == 400
+        assert http.get("/clip-finder").json()["searches"] == []
+
+
 @needs_ffmpeg
 def test_other_speakers_and_doubtful_transcripts_are_dropped(tmp_path, monkeypatch):
     with app_with(tmp_path, monkeypatch, FakeDrama()) as http:

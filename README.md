@@ -11,7 +11,7 @@ Generate coherent audio for arbitrary-length text using Echo-TTS, which has a ~3
 - **Scripts edited on request** — connect LM Studio, Ollama or any OpenAI-compatible LLM, say what to change, and keep only what you like
 - **Quality pass** — goes over each finished chapter, redoes its weak parts, and tells you which few to check by ear
 - **Made to be left alone** — retries failures, keeps Windows awake, and tells you when the book is done
-- **Clip finder** — give it hours of recordings and it finds the clips that make the best cloned voice, judged by the output and by your ears
+- **Clip finder** — give it a character's clips or hours of recordings, and it finds the clips that make the best cloned voice, judged by the output and by your ears
 - **Storyteller export** — a clean ebook and a chaptered audiobook, ready to sync
 - Maintains voice coherence across chunks using blockwise inference
 - Real-time streaming — audio plays as it generates
@@ -854,6 +854,17 @@ command. A copy of the recordings, about 320 MB per hour, is kept in `clip_finde
 (`CANDYECHO_CLIPS_DIR`) until you delete the search.
 
 Transcripts are made by speech recognition, so read the winner's through once.
+
+**Clips you have already** can be searched too. Choose whose under *Clips from your
+library*: all of a character's clips are ticked, and you untick the ones you do not
+want. **Find the best** on the Characters tab does the same for the clips ticked there.
+Clips of 4 to 28 seconds are tried whole, longer ones are cut, and a transcript that is
+saved already is used, provided that it matches the audio. The winner is saved as a
+voice set, so no copies are made.
+
+Listen to a clip and delete it with its bin, or delete all that are ticked or unticked
+at once; it asks first, and names them. After a search, *left out* lists the library
+clips that were no use, with the reason.
 
 ### Auditioning clips
 
