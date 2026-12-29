@@ -25,8 +25,8 @@ router = APIRouter()
 
 async def _frames(events: AsyncGenerator[dict, None]) -> AsyncGenerator[str, None]:
     """Encode generation events for the browser, reporting failures as events."""
-    # aclosing: a disconnect then marks the job stopped straight
-    # away, rather than whenever the inner generator is garbage collected.
+    # aclosing: a disconnect then marks the job stopped straight away, rather
+    # than whenever the inner generator is garbage collected.
     async with aclosing(events):
         try:
             async for event in events:

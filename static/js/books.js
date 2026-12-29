@@ -33,7 +33,7 @@
     let editing = null;         // { id, saved } while a chapter is open
     let exporting = null;       // last GET /books/{id}/export
 
-    async function api(url, method = 'GET', body = undefined) {
+    function api(url, method = 'GET', body = undefined) {
         const options = { method };
         if (body instanceof FormData) {
             options.body = body;
@@ -41,10 +41,7 @@
             options.headers = { 'Content-Type': 'application/json' };
             options.body = JSON.stringify(body);
         }
-        const resp = await fetch(url, options);
-        const data = await resp.json().catch(() => ({}));
-        if (!resp.ok) throw new Error(apiError(data, `Server error: ${resp.status}`));
-        return data;
+        return requestJson(url, options);
     }
 
     const bookUrl = (id = book.id) => `/books/${encodeURIComponent(id)}`;

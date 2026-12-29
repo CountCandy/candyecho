@@ -93,18 +93,11 @@
         return (bytes / 1073741824).toFixed(bytes >= 10737418240 ? 0 : 1) + ' GB';
     }
 
-    async function api(url, options) {
-        const resp = await fetch(url, options);
-        const data = await resp.json().catch(() => ({}));
-        if (!resp.ok) throw new Error(apiError(data, `Server error: ${resp.status}`));
-        return data;
-    }
-
     // ---- status -----------------------------------------------------------
 
     async function refresh() {
         try {
-            const data = await api('/engines');
+            const data = await requestJson('/engines');
             const next = {};
             for (const e of data.engines || []) next[e.key] = e;
             engines = next;
@@ -591,7 +584,7 @@
 
     async function loadVoiceNames() {
         try {
-            const data = await api('/voices');
+            const data = await requestJson('/voices');
             extraRefsNames = (data.voices || []).map((v) => (typeof v === 'string' ? v : v.name));
         } catch (e) {
             extraRefsNames = [];
@@ -627,7 +620,7 @@
 
     async function downloadModel(key) {
         try {
-            await api(`/models/${encodeURIComponent(key)}/download`, { method: 'POST' });
+            await requestJson(`/models/${encodeURIComponent(key)}/download`, { method: 'POST' });
             wasDownloading[key] = true;
         } catch (e) {
             showToast(e.message, 'error');
@@ -637,7 +630,7 @@
 
     async function startEngine(key) {
         try {
-            await api(`/engines/${encodeURIComponent(key)}/start`, { method: 'POST' });
+            await requestJson(`/engines/${encodeURIComponent(key)}/start`, { method: 'POST' });
         } catch (e) {
             showToast(e.message, 'error');
         }
@@ -646,7 +639,7 @@
 
     async function stopEngine(key) {
         try {
-            await api(`/engines/${encodeURIComponent(key)}/stop`, { method: 'POST' });
+            await requestJson(`/engines/${encodeURIComponent(key)}/stop`, { method: 'POST' });
         } catch (e) {
             showToast(e.message, 'error');
         }
@@ -671,7 +664,7 @@
         echoToggle.disabled = true;
         echoState.textContent = loaded ? 'unloading…' : 'loading…';
         try {
-            await api(loaded ? '/engines/echo/unload' : '/engines/echo/load', { method: 'POST' });
+            await requestJson(loaded ? '/engines/echo/unload' : '/engines/echo/load', { method: 'POST' });
         } catch (e) {
             showToast(e.message, 'error');
         }
@@ -687,7 +680,7 @@
     engineAutostart.addEventListener('change', async () => {
         if (!current()) return;
         try {
-            await api(`/engines/${encodeURIComponent(selected)}/autostart`, {
+            await requestJson(`/engines/${encodeURIComponent(selected)}/autostart`, {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ enabled: engineAutostart.checked }),
@@ -719,7 +712,7 @@
         transcriptSaved = '';
         transcriptState.textContent = '';
         try {
-            const data = await api(`/voices/${encodeURIComponent(voice)}/transcript`);
+            const data = await requestJson(`/voices/${encodeURIComponent(voice)}/transcript`);
             if (voice !== transcriptVoice) return;      // selection moved on
             transcriptSaved = data.transcript || '';
             voiceTranscript.value = transcriptSaved;
@@ -734,7 +727,7 @@
         const text = voiceTranscript.value.trim();
         if (!voice || text === transcriptSaved) return;
         try {
-            const data = await api(`/voices/${encodeURIComponent(voice)}/transcript`, {
+            const data = await requestJson(`/voices/${encodeURIComponent(voice)}/transcript`, {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ text }),
@@ -754,7 +747,7 @@
         transcriptAuto.disabled = true;
         transcriptState.textContent = 'Listening… (the first run downloads a speech-recognition model)';
         try {
-            const data = await api(`/voices/${encodeURIComponent(voice)}/transcribe`, { method: 'POST' });
+            const data = await requestJson(`/voices/${encodeURIComponent(voice)}/transcribe`, { method: 'POST' });
             if (voice === transcriptVoice) {
                 transcriptSaved = data.transcript || '';
                 voiceTranscript.value = transcriptSaved;
@@ -774,7 +767,7 @@
 
     // Tagged text (null if nothing changed) and a sentence on what was done.
     async function requestTags(text) {
-        const data = await api('/enhance-text', {
+        const data = await requestJson('/enhance-text', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ text, guidance: guidanceText() }),
@@ -855,7 +848,7 @@
     enhancerUnload.addEventListener('click', async () => {
         enhancerUnload.disabled = true;
         try {
-            await api('/enhancer/unload', { method: 'POST' });
+            await requestJson('/enhancer/unload', { method: 'POST' });
             enhanceState.textContent = 'Tag model unloaded.';
         } catch (e) {
             showToast(e.message, 'error');

@@ -32,6 +32,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
+from .files import write_atomic
+
 logger = logging.getLogger(__name__)
 
 MANIFEST_NAME = "candyecho-model.json"
@@ -393,9 +395,6 @@ class ModelStore:
         result["state"] = STATE_PARTIAL if on_disk > 0 else STATE_MISSING
         return result
 
-    def all_status(self) -> list[dict[str, Any]]:
-        return [self.status(key) for key in self.specs]
-
     # -- download ------------------------------------------------------------
 
     def start_download(self, key: str) -> bool:
@@ -494,9 +493,7 @@ class ModelStore:
                 "files": expected,
                 "completed_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             }
-            tmp = self.manifest_path(spec.key).with_suffix(".tmp")
-            tmp.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
-            os.replace(tmp, self.manifest_path(spec.key))
+            write_atomic(self.manifest_path(spec.key), json.dumps(manifest, indent=2))
             logger.info(f"{spec.label} downloaded and verified")
             with self._lock:
                 dl.error = None

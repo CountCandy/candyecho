@@ -357,7 +357,7 @@ class CandidateSelector:
     def __init__(
         self,
         transcribers: Sequence[Transcriber],
-        speaker_similarity: "SpeakerSimilarity | None" = None,
+        speaker_similarity: SpeakerSimilarity | None = None,
         accept_threshold: float = 0.10,
     ):
         if not transcribers:

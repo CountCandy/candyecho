@@ -13,10 +13,11 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import threading
 from pathlib import Path
 from typing import Any
+
+from .files import write_atomic
 
 logger = logging.getLogger(__name__)
 
@@ -40,9 +41,7 @@ class Settings:
         return data if isinstance(data, dict) else {}
 
     def _write(self) -> None:
-        tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(self._data, indent=2), encoding="utf-8")
-        os.replace(tmp, self.path)
+        write_atomic(self.path, json.dumps(self._data, indent=2))
 
     # -- engines started at launch -------------------------------------------
 

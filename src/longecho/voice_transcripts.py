@@ -25,6 +25,8 @@ import wave
 from dataclasses import dataclass
 from pathlib import Path
 
+from .files import replace, write_atomic
+
 logger = logging.getLogger(__name__)
 
 TRANSCRIPT_SUFFIX = ".transcript.txt"
@@ -157,10 +159,7 @@ class TranscriptStore:
         if not cleaned:
             path.unlink(missing_ok=True)
             return ""
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(cleaned + "\n", encoding="utf-8")
-        os.replace(tmp, path)
+        write_atomic(path, cleaned + "\n")
         return cleaned
 
     def delete(self, voice_name: str) -> None:
@@ -176,6 +175,6 @@ class TranscriptStore:
             return
         if old.exists():
             try:
-                os.replace(old, new)
+                replace(old, new)
             except OSError as e:
                 logger.warning(f"Could not move transcript for '{old_name}': {e}")

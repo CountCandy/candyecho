@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import re
 import secrets
 import shutil
@@ -22,6 +21,7 @@ from pathlib import Path
 from typing import Iterable
 
 from .chapters import ChapterText
+from .files import read_text, write_atomic
 from .job_manager import STATUS_FAILED, Job, JobManager
 
 logger = logging.getLogger(__name__)
@@ -126,18 +126,14 @@ class BookStore:
         return book
 
     def _save(self, book: Book) -> None:
-        path = self._path(book.id)
         with self._lock:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = path.with_suffix(".json.tmp")
-            tmp.write_text(json.dumps(asdict(book), indent=1), encoding="utf-8")
-            os.replace(tmp, path)
+            write_atomic(self._path(book.id), json.dumps(asdict(book), indent=1))
 
     def load(self, book_id: str) -> Book:
         """Raises KeyError if there is no such book, ValueError for a bad id."""
         path = self._path(book_id)
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
+            data = json.loads(read_text(path))
         except FileNotFoundError:
             raise KeyError(book_id) from None
         data["chapters"] = [Chapter(**c) for c in data["chapters"]]

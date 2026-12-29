@@ -15,7 +15,6 @@ import asyncio
 import hashlib
 import json
 import logging
-import os
 import re
 import shutil
 import subprocess
@@ -37,6 +36,7 @@ from .book_store import Book, BookStore, Chapter
 from .chapters import split_heading
 from .drama_markup import strip_directions
 from .engines import ECHO_KEY
+from .files import read_text, replace
 from .job_manager import Job, JobManager
 from .text_cleaner import clean_text, resolve_rules
 from .text_normalizer import SOUND_TAGS
@@ -99,7 +99,7 @@ def reading_text(
 
     if cleaning and cleaning.get("enabled", True):
         wanted = resolve_rules(cleaning.get("preset"), cleaning.get("rules")) & _BOOK_RULES
-        body = clean_text(body, "off", {rule: True for rule in wanted}).text
+        body = clean_text(body, "off", dict.fromkeys(wanted, True)).text
 
     paragraphs = []
     for block in re.split(r"\n\s*\n", body):
@@ -421,7 +421,7 @@ class Exporter:
             }), encoding="utf-8")
             # Only a finished export replaces the one before it.
             shutil.rmtree(folder, ignore_errors=True)
-            os.replace(work, folder)
+            replace(work, folder)
         finally:
             shutil.rmtree(work, ignore_errors=True)
 
@@ -430,7 +430,7 @@ class Exporter:
         build = self._builds.get(book.id)
         info = None
         with suppress(OSError, ValueError):
-            info = json.loads((self._books.folder(book.id) / "export" / "info.json").read_text("utf-8"))
+            info = json.loads(read_text(self._books.folder(book.id) / "export" / "info.json"))
         result = {"state": "ready" if info else "none", "progress": 0.0, "error": None, "export": None}
         if info:
             items, _ = collect(book, self._books, self._job_manager, info["include_unnarrated"])

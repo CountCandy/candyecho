@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import re
 import secrets
 import shutil
@@ -25,6 +24,7 @@ from pathlib import Path
 from typing import Iterable
 
 from .drama_markup import strip_drama_markup
+from .files import read_text, write_atomic
 
 PREVIEW_WORDS = 10
 
@@ -219,12 +219,8 @@ class JobManager:
 
     def save(self, job: Job) -> None:
         """Write the manifest atomically, so a crash mid-write cannot corrupt it."""
-        path = self.manifest_path(job.id)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".json.tmp")
         with self._save_lock:
-            tmp.write_text(json.dumps(job.as_dict(), indent=2), encoding="utf-8")
-            os.replace(tmp, path)
+            write_atomic(self.manifest_path(job.id), json.dumps(job.as_dict(), indent=2))
 
     def record_chunk(
         self,
@@ -240,11 +236,7 @@ class JobManager:
         voice_match: float | None = None,
     ) -> None:
         """Persist one finished chunk and update the manifest."""
-        path = self.chunk_path(job.id, index)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(path.suffix + ".tmp")
-        tmp.write_bytes(audio_bytes)
-        os.replace(tmp, path)
+        write_atomic(self.chunk_path(job.id, index), audio_bytes)
 
         chunk = job.chunks[index]
         chunk.status = "done"
@@ -269,7 +261,7 @@ class JobManager:
         if not path.exists():
             return None
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
+            data = json.loads(read_text(path))
         except (OSError, json.JSONDecodeError) as e:
             logger.error(f"Could not read manifest for job {job_id}: {e}")
             return None

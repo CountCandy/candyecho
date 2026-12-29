@@ -15,7 +15,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import os
 from contextlib import aclosing, suppress
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -24,6 +23,7 @@ from typing import Any
 from .book_store import Book, BookStore, Chapter, chapter_state
 from .engine_setup import find_engine
 from .engines import ECHO_KEY
+from .files import read_text, write_atomic
 from .generation import continue_job, generate_text
 from .job_manager import Job, JobBusy
 from .remote_engines import EngineError
@@ -83,7 +83,7 @@ class ChapterQueue:
 
     def _load(self) -> None:
         try:
-            data = json.loads(self._path.read_text(encoding="utf-8"))
+            data = json.loads(read_text(self._path))
             self.items = [QueueItem(**item) for item in data["items"]]
         except FileNotFoundError:
             return
@@ -95,10 +95,7 @@ class ChapterQueue:
             self.message = "CandyEcho was restarted. Press Continue to carry on."
 
     def _save(self) -> None:
-        self._path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self._path.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"items": [asdict(i) for i in self.items]}), encoding="utf-8")
-        os.replace(tmp, self._path)
+        write_atomic(self._path, json.dumps({"items": [asdict(i) for i in self.items]}))
 
     # --- control ---------------------------------------------------------
 

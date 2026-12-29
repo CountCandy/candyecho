@@ -928,6 +928,7 @@ candyecho/
 │   ├── audio_generator.py         # Chunk generation with continuation
 │   ├── audio_output.py            # Loudness, noise cleanup, encoding, joining
 │   ├── job_manager.py             # Saved batches on disk, time estimates
+│   ├── files.py                   # Crash-safe saving
 │   ├── subtitles.py               # SRT / VTT
 │   ├── take_verification.py       # Loads the best-of-N checking models
 │   ├── transcript_verifier.py     # Scores takes against the text

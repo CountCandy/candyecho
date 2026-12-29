@@ -29,6 +29,14 @@ function showError(message) {
     errorDiv.classList.add('visible');
 }
 
+// Fetches JSON, turning any error response into an Error worth showing.
+async function requestJson(url, options) {
+    const resp = await fetch(url, options);
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(apiError(data, `Server error: ${resp.status}`));
+    return data;
+}
+
 // Validation errors carry a list of problems in `detail` rather than a string.
 function apiError(data, fallback) {
     const detail = data && data.detail;

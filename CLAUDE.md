@@ -61,6 +61,7 @@ src/longecho/
 ├── dependencies.py             # FastAPI dependencies (objects on app.state)
 ├── schemas.py                  # Request bodies, MAX_TEXT_CHARS
 ├── sse.py                      # Server-sent event formatting
+├── files.py                    # Atomic saves that survive Windows file locks (stdlib only)
 ├── generation.py               # generate_text, continue_job, run_job: text -> audio on disk (no HTTP)
 ├── chapters.py                 # Splitting plain text into chapters (stdlib only)
 ├── book_store.py               # Books and chapter scripts on disk (stdlib only)
@@ -171,6 +172,12 @@ import no torch, so they can be tested without the CUDA stack:
 ```bash
 uv run pytest tests/test_text_cleaner.py tests/test_text_normalizer.py tests/test_text_segmenter.py
 ```
+
+## Saving Files
+
+Save through `files.write_atomic` and read shared files with `files.read_text`.
+Windows refuses to replace a file that is open elsewhere, even for a moment, and
+the page polls progress files while they are being written.
 
 ## Testing
 
