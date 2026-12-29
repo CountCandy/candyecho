@@ -29,19 +29,18 @@ Design notes:
   every candidate equally and cancels out when comparing them. Only the escalate
   threshold reads the absolute value, which is why it is generous by default.
 
-The ASR backends need ``transformers``; install with the ``verify`` extra. Torch
-is imported lazily so the scoring logic below is pure standard library: it can
-be unit-tested without the CUDA stack or any model weights.
+The ASR backends need ``transformers``, a normal dependency. Torch is imported
+lazily so the scoring logic below is pure standard library: it can be unit-tested
+without the CUDA stack or any model weights.
 """
 from __future__ import annotations
 
 import logging
 import re
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Protocol, Sequence
+from typing import Any, Protocol, Sequence
 
-if TYPE_CHECKING:  # pragma: no cover
-    import torch
+from .text_normalizer import int_to_words
 
 logger = logging.getLogger(__name__)
 
@@ -98,41 +97,11 @@ _WHITESPACE = re.compile(r"\s+")
 # are dropped from both sides so a take is not punished for a natural "uh".
 _FILLERS = frozenset({"uh", "um", "erm", "mm", "hmm", "ah", "eh", "er"})
 
-_ONES = [
-    "zero", "one", "two", "three", "four", "five", "six", "seven", "eight",
-    "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen",
-    "sixteen", "seventeen", "eighteen", "nineteen",
-]
-_TENS = ["", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"]
-_SCALES = [(1_000_000_000, "billion"), (1_000_000, "million"), (1_000, "thousand")]
-
-
-def _int_to_words(num: int) -> str:
-    """Spell an integer so both sides of a comparison agree on number wording."""
-    if num < 0:
-        return "minus " + _int_to_words(-num)
-    if num < 20:
-        return _ONES[num]
-    if num < 100:
-        rest = num % 10
-        return _TENS[num // 10] + (" " + _ONES[rest] if rest else "")
-    if num < 1000:
-        rest = num % 100
-        return _ONES[num // 100] + " hundred" + (" " + _int_to_words(rest) if rest else "")
-    for scale, name in _SCALES:
-        if num >= scale:
-            rest = num % scale
-            return _int_to_words(num // scale) + f" {name}" + (
-                " " + _int_to_words(rest) if rest else ""
-            )
-    return str(num)
-
-
 def _expand_numbers(text: str) -> str:
     def repl(m: re.Match) -> str:
         digits = m.group(0).replace(",", "")
         try:
-            return _int_to_words(int(digits))
+            return int_to_words(int(digits))
         except (ValueError, IndexError):
             return m.group(0)
 
@@ -343,6 +312,8 @@ class SelectionResult:
     winner: int
     scores: list[CandidateScore]
     acceptable: bool
+    # True when voice-first mode overrode the accuracy ranking.
+    chosen_for_voice: bool = False
 
     @property
     def best(self) -> CandidateScore:
@@ -352,6 +323,7 @@ class SelectionResult:
         return {
             "winner": self.winner,
             "acceptable": self.acceptable,
+            "chosen_for_voice": self.chosen_for_voice,
             "candidates": [s.as_dict() for s in self.scores],
         }
 
@@ -385,7 +357,7 @@ class CandidateSelector:
     def __init__(
         self,
         transcribers: Sequence[Transcriber],
-        speaker_similarity: "SpeakerSimilarity | None" = None,
+        speaker_similarity: SpeakerSimilarity | None = None,
         accept_threshold: float = 0.10,
     ):
         if not transcribers:
@@ -393,6 +365,9 @@ class CandidateSelector:
         self.transcribers = list(transcribers)
         self.speaker_similarity = speaker_similarity
         self.accept_threshold = accept_threshold
+        # When set, the choice among takes that say the text correctly goes to
+        # the one closest to the reference voice instead of the most accurate.
+        self.prefer_voice = False
 
     def select(
         self,
@@ -542,11 +517,36 @@ class CandidateSelector:
         # any single ASR's quirks. The composite score breaks ties within a rank.
         winner = min(scores, key=lambda s: (s.rank, s.score, s.index))
         scores.sort(key=lambda s: (s.rank, s.score, s.index))
-        return SelectionResult(
+
+        # Voice-first mode. Word accuracy becomes a gate rather than the goal:
+        # every take that says the text well enough is eligible, and the one
+        # that sounds most like the reference wins. A take with wrong words is
+        # never chosen for its voice, and if none passes the gate the normal
+        # accuracy ranking above stands.
+        chosen_for_voice = False
+        if self.prefer_voice:
+            eligible = [
+                s for s in scores
+                if s.speaker_similarity is not None
+                and (s.score - s.penalties.get("speaker", 0.0)) <= self.accept_threshold
+            ]
+            if eligible:
+                closest = max(eligible, key=lambda s: (s.speaker_similarity, -s.score, -s.index))
+                chosen_for_voice = closest.index != winner.index
+                winner = closest
+                scores.sort(key=lambda s: (s.index != winner.index, s.rank, s.score, s.index))
+
+        result = SelectionResult(
             winner=winner.index,
             scores=scores,
-            acceptable=winner.score <= self.accept_threshold,
+            acceptable=(
+                winner.score - winner.penalties.get("speaker", 0.0) <= self.accept_threshold
+                if self.prefer_voice and winner.speaker_similarity is not None
+                else winner.score <= self.accept_threshold
+            ),
         )
+        result.chosen_for_voice = chosen_for_voice
+        return result
 
 
 # ---------------------------------------------------------------------------
@@ -691,6 +691,12 @@ class CTCTranscriber:
         self.model = (
             AutoModelForCTC.from_pretrained(model_id, torch_dtype=self.dtype).to(device).eval()
         )
+        # transformers prints a load report for wav2vec2 checkpoints, and it reads
+        # like a fault. It is not one.
+        logger.info(
+            "If a 'masked_spec_embed | MISSING' report appeared above, it is expected: "
+            "that weight is only used when training the model, never when transcribing."
+        )
 
     def transcribe(self, audio: Any, sample_rate: int) -> str:
         import torch
@@ -738,14 +744,21 @@ class SpeakerSimilarity:
             values = inputs.input_values.to(self.device)
             return self.model(values).embeddings[0]
 
-    def compare(self, reference: Any, candidate: Any, sample_rate: int) -> float:
+    def embed(self, audio: Any, sample_rate: int) -> Any:
+        """Speaker embedding of a clip, for comparing against many takes."""
+        return self._embed(audio, sample_rate)
+
+    @staticmethod
+    def score(embedding_a: Any, embedding_b: Any) -> float:
+        """Similarity of two embeddings on the same 0-1 scale as ``compare``."""
         import torch
 
-        ref = self._embed(reference, sample_rate)
-        cand = self._embed(candidate, sample_rate)
-        sim = torch.nn.functional.cosine_similarity(ref, cand, dim=0)
+        sim = torch.nn.functional.cosine_similarity(embedding_a, embedding_b, dim=0)
         # Cosine runs [-1, 1]; rescale so the penalty term stays well behaved.
         return float((sim + 1.0) / 2.0)
+
+    def compare(self, reference: Any, candidate: Any, sample_rate: int) -> float:
+        return self.score(self._embed(reference, sample_rate), self._embed(candidate, sample_rate))
 
 
 def build_selector(

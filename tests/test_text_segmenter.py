@@ -108,3 +108,47 @@ def test_segment_preserves_words_in_real_text():
         # This word should exist in the original text as a complete word
         assert f" {last_word} " in f" {text} " or text.startswith(last_word + " ") or text.endswith(" " + last_word), \
             f"Chunk {i} ends with partial word: '{last_word}'"
+
+
+@pytest.mark.parametrize("number", ["3.14159", "1,250,000"])
+def test_never_splits_inside_a_number(number):
+    # Slide the number across the whole split window.
+    for pad in range(140, 222):
+        text = "x" * (pad - 1) + " " + number + " and then more words follow" * 10
+        assert any(number in chunk for chunk in segment_text(text)), pad
+
+
+def test_closing_quote_stays_with_its_sentence():
+    text = "word " * 36 + '"I cannot stay." ' + "Then he left the room and walked on. " * 4
+    chunks = segment_text(text)
+    assert chunks[0].endswith('"I cannot stay."')
+    assert " ".join(chunks) == text.strip()
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("Heading\r\n\r\nNext", "Heading. Next"),
+    ("Heading\n   \nNext", "Heading. Next"),
+    ('"Stop."\n\nNext', '"Stop." Next'),
+    ("signed by the\nUnited States", "signed by the United States"),
+    ("First item\nSecond item", "First item, Second item"),
+])
+def test_line_breaks_become_pauses(text, expected):
+    assert segment_text(text) == [expected]
+
+
+@pytest.mark.parametrize("text", ["", "  \n ", "...", "\n\n---\n"])
+def test_nothing_speakable_gives_no_chunks(text):
+    assert segment_text(text) == []
+
+
+def test_larger_chunk_limits_keep_short_passages_whole():
+    """Engines without Echo's 30-second cap pass bigger limits."""
+    from longecho.text_segmenter import segment_text
+
+    text = "This is one sentence of a short piece of dialogue. " * 8  # ~410 chars
+    assert len(segment_text(text)) > 1
+    assert len(segment_text(text, max_chunk=700, min_chunk=450)) == 1
+    long_text = text * 4
+    chunks = segment_text(long_text, max_chunk=700, min_chunk=450)
+    assert all(len(c) <= 700 for c in chunks)
+    assert all(len(c) >= 450 for c in chunks[:-1])

@@ -1,0 +1,400 @@
+"""Books: importing, editing, narrating through the queue, and exporting."""
+import asyncio
+import logging
+import re
+from pathlib import PurePath
+
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse
+
+from ..book_store import Book, BookStore, Chapter, chapter_state
+from ..chapter_queue import ChapterQueue, QueueItem
+from ..chapters import ChapterText, narrated_by_default, split_chapters
+from ..dependencies import get_books, get_exporter, get_queue
+from ..engine_setup import find_engine
+from ..remote_engines import EngineError
+from ..schemas import (
+    MAX_TEXT_CHARS,
+    ExportRequest,
+    NewBookRequest,
+    QueueRequest,
+    SplitChapterRequest,
+    UpdateBookRequest,
+    UpdateChapterRequest,
+)
+from ..storyteller_export import Exporter, collect
+from ..text_extractor import extract_text_from_upload, read_epub
+from .text import read_upload
+
+logger = logging.getLogger(__name__)
+router = APIRouter()
+
+
+# ---------------------------------------------------------------------------
+# What the page sees
+# ---------------------------------------------------------------------------
+
+def _describe_chapter(chapter: Chapter, books: BookStore, queue: ChapterQueue, book_id: str) -> dict:
+    job = books.job_for(chapter)
+    state = chapter_state(chapter, job)
+    if queue.is_running(book_id, chapter.id):
+        state = "running"
+    elif any(item.key == (book_id, chapter.id) for item in queue.items):
+        state = "queued"
+    return {
+        "id": chapter.id,
+        "title": chapter.title,
+        "chars": len(chapter.text),
+        "narrate": chapter.narrate,
+        "state": state,
+        "error": chapter.error,
+        "job_id": job.id if job else None,
+        "voice": job.voice if job else None,
+        "done": job.done_count if job else 0,
+        "total": job.total if job else 0,
+        "audio_duration": round(job.audio_duration, 1) if job else 0,
+    }
+
+
+def _describe(book: Book, books: BookStore, queue: ChapterQueue) -> dict:
+    return {
+        "id": book.id,
+        "title": book.title,
+        "author": book.author,
+        "created_at": book.created_at,
+        "chapters": [_describe_chapter(c, books, queue, book.id) for c in book.chapters],
+    }
+
+
+async def _reply(book: Book, books: BookStore, queue: ChapterQueue) -> dict:
+    return await asyncio.to_thread(_describe, book, books, queue)
+
+
+async def _load(books: BookStore, book_id: str) -> Book:
+    try:
+        return await asyncio.to_thread(books.load, book_id)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid book id")
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Book not found")
+
+
+async def _load_chapter(books: BookStore, book_id: str, chapter_id: str) -> tuple[Book, Chapter]:
+    book = await _load(books, book_id)
+    try:
+        return book, book.chapter(chapter_id)
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Chapter not found")
+
+
+def _refuse_while_running(queue: ChapterQueue, book_id: str, *chapter_ids: str | None) -> None:
+    if any(queue.is_running(book_id, chapter_id) for chapter_id in chapter_ids):
+        raise HTTPException(
+            status_code=409, detail="That chapter is being narrated right now. Pause the queue first."
+        )
+
+
+# ---------------------------------------------------------------------------
+# Books
+# ---------------------------------------------------------------------------
+
+def _parse_book(filename: str, data: bytes) -> dict:
+    """What ``BookStore.create`` needs to know about an uploaded file."""
+    name = PurePath(filename).stem or "Untitled"
+    if filename.lower().endswith(".epub"):
+        epub = read_epub(data)
+        return {
+            "title": epub.title or name,
+            "author": epub.author,
+            "parts": [
+                ChapterText(title, text, narrated_by_default(title, text))
+                for title, text in epub.chapters
+            ],
+            "language": epub.language,
+            "cover": epub.cover,
+        }
+    return {
+        "title": name, "author": "", "parts": split_chapters(extract_text_from_upload(filename, data)),
+    }
+
+
+@router.get("/books")
+async def list_books(books: BookStore = Depends(get_books)):
+    """Every book, newest first, without its chapters."""
+    return {
+        "books": [
+            {"id": b.id, "title": b.title, "author": b.author, "chapters": len(b.chapters)}
+            for b in await asyncio.to_thread(books.list)
+        ]
+    }
+
+
+@router.post("/books")
+async def create_book(
+    body: NewBookRequest,
+    books: BookStore = Depends(get_books),
+    queue: ChapterQueue = Depends(get_queue),
+):
+    """Make a book from pasted text, split at its chapter headings."""
+    parts = await asyncio.to_thread(split_chapters, body.text)
+    if not parts:
+        raise HTTPException(status_code=422, detail="There is no text to make a book from")
+    book = await asyncio.to_thread(
+        books.create, body.title.strip() or "Untitled", body.author.strip(), parts
+    )
+    return await _reply(book, books, queue)
+
+
+@router.post("/books/import")
+async def import_book(
+    file: UploadFile = File(...),
+    books: BookStore = Depends(get_books),
+    queue: ChapterQueue = Depends(get_queue),
+):
+    """Make a book from an .epub (by its table of contents) or a .txt (by its headings)."""
+    data = await read_upload(file)
+    try:
+        parsed = await asyncio.to_thread(_parse_book, file.filename or "", data)
+    except Exception as e:
+        logger.error(f"Failed to import '{file.filename}': {e}")
+        raise HTTPException(status_code=400, detail=f"Could not read file: {e}")
+    if not parsed["parts"]:
+        raise HTTPException(status_code=422, detail="No readable text found in the file")
+    longest = max(len(p.text) for p in parsed["parts"])
+    if longest > MAX_TEXT_CHARS:
+        raise HTTPException(
+            status_code=413,
+            detail=f"One chapter has {longest:,} characters; the limit is {MAX_TEXT_CHARS:,}.",
+        )
+    book = await asyncio.to_thread(lambda: books.create(**parsed))
+    return await _reply(book, books, queue)
+
+
+@router.get("/books/{book_id}")
+async def get_book(
+    book_id: str, books: BookStore = Depends(get_books), queue: ChapterQueue = Depends(get_queue)
+):
+    """A book and where each of its chapters stands."""
+    return await _reply(await _load(books, book_id), books, queue)
+
+
+@router.patch("/books/{book_id}")
+async def update_book(
+    book_id: str,
+    body: UpdateBookRequest,
+    books: BookStore = Depends(get_books),
+    queue: ChapterQueue = Depends(get_queue),
+):
+    await _load(books, book_id)
+    book = await asyncio.to_thread(books.update_book, book_id, **body.model_dump(exclude_none=True))
+    return await _reply(book, books, queue)
+
+
+@router.delete("/books/{book_id}")
+async def delete_book(
+    book_id: str,
+    books: BookStore = Depends(get_books),
+    queue: ChapterQueue = Depends(get_queue),
+    exporter: Exporter = Depends(get_exporter),
+):
+    """Delete a book and its scripts. Finished audio stays in the saved batches."""
+    await _load(books, book_id)
+    _refuse_while_running(queue, book_id, None)
+    if exporter.is_building(book_id):
+        raise HTTPException(status_code=409, detail="This book is being exported right now")
+    queue.remove(book_id)
+    await asyncio.to_thread(books.delete, book_id)
+    return {"status": "deleted", "book": book_id}
+
+
+# ---------------------------------------------------------------------------
+# Chapters
+# ---------------------------------------------------------------------------
+
+@router.get("/books/{book_id}/chapters/{chapter_id}")
+async def get_chapter(book_id: str, chapter_id: str, books: BookStore = Depends(get_books)):
+    """One chapter's script."""
+    _, chapter = await _load_chapter(books, book_id, chapter_id)
+    return {"id": chapter.id, "title": chapter.title, "text": chapter.text}
+
+
+@router.patch("/books/{book_id}/chapters/{chapter_id}")
+async def update_chapter(
+    book_id: str,
+    chapter_id: str,
+    body: UpdateChapterRequest,
+    books: BookStore = Depends(get_books),
+    queue: ChapterQueue = Depends(get_queue),
+):
+    """Rename a chapter, edit its script, or choose whether it is narrated."""
+    await _load_chapter(books, book_id, chapter_id)
+    changes = body.model_dump(exclude_none=True)
+    if "text" in changes:
+        _refuse_while_running(queue, book_id, chapter_id)
+    book = await asyncio.to_thread(books.update_chapter, book_id, chapter_id, **changes)
+    return await _reply(book, books, queue)
+
+
+@router.post("/books/{book_id}/chapters/{chapter_id}/split")
+async def split_chapter(
+    book_id: str,
+    chapter_id: str,
+    body: SplitChapterRequest,
+    books: BookStore = Depends(get_books),
+    queue: ChapterQueue = Depends(get_queue),
+):
+    """Start a new chapter partway through this one."""
+    await _load_chapter(books, book_id, chapter_id)
+    _refuse_while_running(queue, book_id, chapter_id)
+    book = await asyncio.to_thread(
+        books.split_chapter, book_id, chapter_id, body.before.strip(), body.after.strip(), body.title
+    )
+    return await _reply(book, books, queue)
+
+
+@router.post("/books/{book_id}/chapters/{chapter_id}/merge")
+async def merge_chapter(
+    book_id: str,
+    chapter_id: str,
+    books: BookStore = Depends(get_books),
+    queue: ChapterQueue = Depends(get_queue),
+):
+    """Join a chapter onto the end of the one before it."""
+    book, _ = await _load_chapter(books, book_id, chapter_id)
+    i = book.index_of(chapter_id)
+    if i == 0:
+        raise HTTPException(status_code=409, detail="There is no chapter before this one")
+    _refuse_while_running(queue, book_id, chapter_id, book.chapters[i - 1].id)
+    book = await asyncio.to_thread(books.merge_into_previous, book_id, chapter_id)
+    queue.remove(book_id, chapter_id)
+    return await _reply(book, books, queue)
+
+
+# ---------------------------------------------------------------------------
+# Export for Storyteller
+# ---------------------------------------------------------------------------
+
+@router.post("/books/{book_id}/export")
+async def start_export(
+    book_id: str,
+    body: ExportRequest,
+    request: Request,
+    books: BookStore = Depends(get_books),
+    exporter: Exporter = Depends(get_exporter),
+):
+    """Start building an EPUB and an M4B to import into Storyteller together."""
+    book = await _load(books, book_id)
+    if exporter.is_building(book_id):
+        raise HTTPException(status_code=409, detail="This book is already being exported")
+    items, missing = await asyncio.to_thread(
+        collect, book, books, request.app.state.job_manager, body.include_unnarrated
+    )
+    if missing and not body.partial:
+        raise HTTPException(
+            status_code=409,
+            detail=f"{len(missing)} chapter(s) are not narrated yet, starting with '{missing[0].title}'",
+        )
+    if not any(item.job for item in items):
+        raise HTTPException(status_code=409, detail="No chapter of this book is narrated yet")
+    exporter.start(book, items, body.include_unnarrated)
+    return await asyncio.to_thread(exporter.status, book)
+
+
+@router.get("/books/{book_id}/export")
+async def export_status(
+    book_id: str, books: BookStore = Depends(get_books), exporter: Exporter = Depends(get_exporter)
+):
+    """How the export is going, and whether the last one still matches the book."""
+    return await asyncio.to_thread(exporter.status, await _load(books, book_id))
+
+
+@router.get("/books/{book_id}/export/{kind}")
+async def download_export(
+    book_id: str,
+    kind: str,
+    books: BookStore = Depends(get_books),
+    exporter: Exporter = Depends(get_exporter),
+):
+    """The finished ``ebook`` or ``audiobook`` file."""
+    book = await _load(books, book_id)
+    path = exporter.file(book_id, kind) if kind in exporter.FILES else None
+    if path is None:
+        raise HTTPException(status_code=404, detail="Export this book first")
+    # Both files share a name, which is how they stay together in a folder.
+    name = " ".join(re.sub(r'[<>:"/\\|?*\x00-\x1f]', " ", book.title).split()).strip(" .")[:120] or "book"
+    return FileResponse(
+        path,
+        media_type="application/epub+zip" if kind == "ebook" else "audio/mp4",
+        filename=f"{name}{path.suffix}",
+    )
+
+
+# ---------------------------------------------------------------------------
+# The queue
+# ---------------------------------------------------------------------------
+
+@router.get("/queue")
+async def get_queue_state(queue: ChapterQueue = Depends(get_queue)):
+    return queue.snapshot()
+
+
+@router.post("/queue")
+async def queue_chapters(
+    body: QueueRequest,
+    request: Request,
+    books: BookStore = Depends(get_books),
+    queue: ChapterQueue = Depends(get_queue),
+):
+    """Line chapters up to be narrated in order with the given voice and settings.
+
+    Without ``chapter_ids``, every chapter marked for narration that has no
+    finished, up-to-date audio. They run whether or not the page stays open.
+    """
+    book = await _load(books, body.book_id)
+    settings = body.settings
+    if settings.voice not in request.app.state.voice_manager.get_voice_names():
+        raise HTTPException(status_code=404, detail=f"Voice '{settings.voice}' not found")
+    try:
+        find_engine(request.app.state, settings.engine)
+    except EngineError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+
+    if body.chapter_ids is None:
+        def needs_audio(chapter: Chapter) -> bool:
+            return chapter.narrate and chapter_state(chapter, books.job_for(chapter)) != "done"
+
+        chapters = await asyncio.to_thread(lambda: [c for c in book.chapters if needs_audio(c)])
+    else:
+        wanted = set(body.chapter_ids)
+        chapters = [c for c in book.chapters if c.id in wanted]
+    if not chapters:
+        raise HTTPException(status_code=409, detail="No chapters need narrating")
+
+    items = [
+        QueueItem(
+            book.id, c.id, f"{book.title} · {c.title}", settings.model_dump(), body.restart
+        )
+        for c in chapters
+    ]
+    added = queue.add(items)
+    return {"added": added, "queue": queue.snapshot()}
+
+
+@router.post("/queue/pause")
+async def pause_queue(queue: ChapterQueue = Depends(get_queue)):
+    """Stop after the current chunk. The chapter continues from there later."""
+    queue.pause()
+    return queue.snapshot()
+
+
+@router.post("/queue/resume")
+async def resume_queue(queue: ChapterQueue = Depends(get_queue)):
+    queue.resume()
+    return queue.snapshot()
+
+
+@router.delete("/queue/{book_id}/{chapter_id}")
+async def unqueue_chapter(book_id: str, chapter_id: str, queue: ChapterQueue = Depends(get_queue)):
+    """Take one chapter off the queue, stopping it if it is running."""
+    queue.remove(book_id, chapter_id)
+    return queue.snapshot()

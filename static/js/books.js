@@ -1,0 +1,527 @@
+// Books: importing, editing chapters, the queue that narrates them, and exporting.
+(function () {
+    'use strict';
+
+    const $ = (id) => document.getElementById(id);
+    const panel = $('booksPanel');
+    const bookFile = $('bookFile');
+    const bookBox = $('bookBox');
+    const bookSelect = $('bookSelect');
+    const bookTitle = $('bookTitle');
+    const bookAuthor = $('bookAuthor');
+    const chapterList = $('chapterList');
+    const queueBadge = $('queueBadge');
+    const queueBar = $('queueBar');
+    const queueState = $('queueState');
+    const queueToggle = $('queueToggle');
+    const queueTrack = $('queueTrack');
+    const queueFill = $('queueFill');
+    const queueAll = $('queueAll');
+    const queueWith = $('queueWith');
+    const editor = $('chapterEditor');
+    const editorTitle = $('chapterEditorTitle');
+    const editorText = $('chapterText');
+    const editorState = $('chapterEditorState');
+
+    const BOOK_KEY = 'candyecho.book';
+    const POLL_MS = 3000;
+    const CHARS_PER_MINUTE = 13 * 60;     // the pace the server plans chunks by
+
+    let book = null;            // the book on screen, with its chapters
+    let queue = null;           // last GET /queue
+    let queueSignature = '';    // changes when chapters move, not on every chunk
+    let editing = null;         // { id, saved } while a chapter is open
+    let exporting = null;       // last GET /books/{id}/export
+
+    function api(url, method = 'GET', body = undefined) {
+        const options = { method };
+        if (body instanceof FormData) {
+            options.body = body;
+        } else if (body !== undefined) {
+            options.headers = { 'Content-Type': 'application/json' };
+            options.body = JSON.stringify(body);
+        }
+        return requestJson(url, options);
+    }
+
+    const bookUrl = (id = book.id) => `/books/${encodeURIComponent(id)}`;
+    const chapterUrl = (id) => `${bookUrl()}/chapters/${encodeURIComponent(id)}`;
+
+    // Runs an action from a button: disables it meanwhile, reports what failed.
+    async function run(button, action) {
+        if (button) button.disabled = true;
+        try {
+            await action();
+        } catch (error) {
+            showToast(error.message, 'error');
+        }
+        if (button) button.disabled = false;
+    }
+
+    function makeButton(text, title, action) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'mini-btn';
+        button.textContent = text;
+        button.title = title;
+        button.addEventListener('click', () => run(button, action));
+        return button;
+    }
+
+    // ---- books ------------------------------------------------------------
+
+    async function loadBooks(preferred) {
+        const { books } = await api('/books');
+        const wanted = preferred || (book && book.id) || localStorage.getItem(BOOK_KEY);
+        bookBox.hidden = books.length === 0;
+        bookSelect.textContent = '';
+        for (const b of books) {
+            const option = document.createElement('option');
+            option.value = b.id;
+            option.textContent = `${b.title} (${b.chapters} chapter${b.chapters === 1 ? '' : 's'})`;
+            bookSelect.appendChild(option);
+        }
+        if (!books.length) {
+            book = null;
+            return;
+        }
+        const id = books.some((b) => b.id === wanted) ? wanted : books[0].id;
+        bookSelect.value = id;
+        await openBook(id);
+    }
+
+    async function openBook(id) {
+        if (!book || book.id !== id) closeEditor();
+        localStorage.setItem(BOOK_KEY, id);
+        showBook(await api(bookUrl(id)));
+        await loadExport();
+    }
+
+    function showBook(next) {
+        book = next;
+        if (document.activeElement !== bookTitle) bookTitle.value = book.title;
+        if (document.activeElement !== bookAuthor) bookAuthor.value = book.author;
+        renderChapters();
+    }
+
+    async function refreshBook() {
+        if (!book) return;
+        const id = book.id;
+        const next = await api(bookUrl(id));
+        await loadExport();
+        // Do not pull the list out from under a title being typed.
+        const typing = document.activeElement && chapterList.contains(document.activeElement)
+            && document.activeElement.type === 'text';
+        if (book && book.id === id && !typing) showBook(next);
+    }
+
+    async function importFile(file) {
+        const form = new FormData();
+        form.append('file', file);
+        const made = await api('/books/import', 'POST', form);
+        await loadBooks(made.id);
+        showToast(`Imported '${made.title}' as ${made.chapters.length} chapters`, 'success');
+    }
+
+    $('bookImport').addEventListener('click', () => bookFile.click());
+    bookFile.addEventListener('change', () => {
+        const file = bookFile.files[0];
+        bookFile.value = '';
+        if (file) run($('bookImport'), () => importFile(file));
+    });
+
+    $('bookFromText').addEventListener('click', () => run($('bookFromText'), async () => {
+        if (!textArea.value.trim()) throw new Error('The text box is empty');
+        const title = window.prompt('Title of the book:', 'My book');
+        if (title === null) return;
+        const made = await api('/books', 'POST', { title, text: textArea.value });
+        await loadBooks(made.id);
+        showToast(`Made '${made.title}' with ${made.chapters.length} chapter${made.chapters.length === 1 ? '' : 's'}`, 'success');
+    }));
+
+    bookSelect.addEventListener('change', () => run(null, () => openBook(bookSelect.value)));
+
+    for (const [input, name] of [[bookTitle, 'title'], [bookAuthor, 'author']]) {
+        input.addEventListener('change', () => run(null, async () => {
+            if (name === 'title' && !input.value.trim()) {
+                input.value = book.title;
+                return;
+            }
+            await api(bookUrl(), 'PATCH', { [name]: input.value.trim() });
+            await loadBooks();
+        }));
+    }
+
+    $('bookDelete').addEventListener('click', () => run($('bookDelete'), async () => {
+        if (!window.confirm(`Delete "${book.title}" and its chapter scripts? Audio already made stays in Saved batches.`)) return;
+        await api(bookUrl(), 'DELETE');
+        closeEditor();
+        book = null;
+        await loadBooks();
+    }));
+
+    // ---- chapters ---------------------------------------------------------
+
+    function formatLength(minutes) {
+        return minutes < 1 ? '< 1 min' : formatDuration(minutes * 60);
+    }
+
+    function describeState(chapter) {
+        const progress = `${chapter.done}/${chapter.total} chunks`;
+        switch (chapter.state) {
+            case 'done': return `✓ ${formatLength(chapter.audio_duration / 60)} · ${chapter.voice}`;
+            case 'changed': return '✎ edited since it was narrated';
+            case 'partial': return `◐ ${progress}`;
+            case 'running': return '● narrating';
+            case 'queued': return '… queued';
+            case 'failed': return `⚠ ${chapter.error || 'failed'}`;
+            default: return formatLength(chapter.chars / CHARS_PER_MINUTE).replace(/^(?=\d)/, '~');
+        }
+    }
+
+    function makeChapterRow(chapter, index) {
+        const row = document.createElement('div');
+        row.className = 'chapter-row';
+        row.dataset.state = chapter.state;
+        if (!chapter.narrate) row.classList.add('skipped');
+        if (editing && editing.id === chapter.id) row.classList.add('open');
+
+        const narrate = document.createElement('input');
+        narrate.type = 'checkbox';
+        narrate.checked = chapter.narrate;
+        narrate.title = 'Narrate this chapter';
+        narrate.setAttribute('aria-label', `Narrate ${chapter.title}`);
+        narrate.addEventListener('change', () => run(null, async () => {
+            showBook(await api(chapterUrl(chapter.id), 'PATCH', { narrate: narrate.checked }));
+        }));
+
+        const number = document.createElement('span');
+        number.className = 'job-chunk-number';
+        number.textContent = String(index + 1);
+
+        const title = document.createElement('input');
+        title.type = 'text';
+        title.className = 'chapter-title';
+        title.value = chapter.title;
+        title.maxLength = 300;
+        title.setAttribute('aria-label', `Title of chapter ${index + 1}`);
+        title.addEventListener('change', () => run(null, async () => {
+            const value = title.value.trim();
+            if (value) showBook(await api(chapterUrl(chapter.id), 'PATCH', { title: value }));
+            else title.value = chapter.title;
+        }));
+
+        const state = document.createElement('span');
+        state.className = 'chapter-state';
+        state.textContent = describeState(chapter);
+        state.title = chapter.error || '';
+
+        const actions = document.createElement('span');
+        actions.className = 'chapter-actions';
+        if (chapter.state === 'queued' || chapter.state === 'running') {
+            actions.append(makeButton('✕', 'Take this chapter off the queue. Finished chunks are kept.', async () => {
+                await api(`/queue/${encodeURIComponent(book.id)}/${encodeURIComponent(chapter.id)}`, 'DELETE');
+                await loadQueue();
+            }));
+        } else {
+            const finished = chapter.state === 'done';
+            const label = { done: '↻', changed: '↻', partial: '▶', failed: '▶' }[chapter.state] || '▶';
+            const hint = finished ? 'Narrate this chapter again from the start'
+                : chapter.state === 'partial' ? 'Carry on narrating this chapter' : 'Narrate this chapter';
+            actions.append(makeButton(label, hint, async () => {
+                if (finished && !window.confirm(`Narrate "${chapter.title}" again? The audio you have stays in Saved batches.`)) return;
+                await addToQueue([chapter.id], finished);
+            }));
+        }
+        if (chapter.job_id && chapter.done > 0) {
+            const audio = `/jobs/${encodeURIComponent(chapter.job_id)}/audio`;
+            actions.append(makeButton('🔊', 'Listen to what has been narrated', async () => {
+                const open = row.nextElementSibling;
+                if (open && open.classList.contains('job-player')) {
+                    open.remove();
+                    return;
+                }
+                const player = document.createElement('audio');
+                player.className = 'job-player';
+                player.controls = true;
+                player.autoplay = true;
+                player.src = `${audio}?format=wav`;
+                row.after(player);
+            }));
+            const link = document.createElement('a');
+            link.className = 'mini-btn';
+            link.href = `${audio}?format=mp3`;
+            link.textContent = '⬇';
+            link.title = 'Download as MP3';
+            actions.append(link);
+        }
+        actions.append(makeButton('✎', 'Read or edit the script', () => openEditor(chapter)));
+
+        row.append(narrate, number, title, state, actions);
+        return row;
+    }
+
+    function renderChapters() {
+        // Keep players open across a refresh, so listening is not cut off.
+        const players = new Map();
+        for (const player of chapterList.querySelectorAll('.job-player')) {
+            players.set(player.previousElementSibling.dataset.chapter, player);
+        }
+        const rows = book.chapters.map((chapter, i) => {
+            const row = makeChapterRow(chapter, i);
+            row.dataset.chapter = chapter.id;
+            return row;
+        });
+        const playing = new Set([...players.values()].filter((p) => !p.paused));
+        chapterList.replaceChildren(...rows);
+        for (const row of rows) {
+            const player = players.get(row.dataset.chapter);
+            if (!player) continue;
+            row.after(player);
+            if (playing.has(player)) player.play().catch(() => {});
+        }
+
+        const left = book.chapters.filter((c) => c.narrate && !['done', 'queued', 'running'].includes(c.state));
+        const minutes = left.reduce((sum, c) => sum + c.chars, 0) / CHARS_PER_MINUTE;
+        queueAll.disabled = left.length === 0;
+        queueAll.textContent = left.length
+            ? `▶ Narrate ${left.length} remaining chapter${left.length === 1 ? '' : 's'}`
+            : '✓ Nothing left to queue';
+        queueAll.title = left.length ? `Around ${formatLength(minutes)} of audio` : '';
+        renderQueueWith();
+    }
+
+    // ---- editor -----------------------------------------------------------
+
+    function unsaved() {
+        return editing && editorText.value !== editing.saved;
+    }
+
+    function closeEditor() {
+        editing = null;
+        editor.hidden = true;
+        editorText.value = '';
+        editorState.textContent = '';
+        for (const row of chapterList.querySelectorAll('.open')) row.classList.remove('open');
+    }
+
+    async function openEditor(chapter) {
+        if (unsaved() && !window.confirm('Discard your unsaved changes to the open chapter?')) return;
+        const data = await api(chapterUrl(chapter.id));
+        editing = { id: chapter.id, saved: data.text };
+        editorTitle.textContent = data.title;
+        editorText.value = data.text;
+        editorState.textContent = '';
+        $('chapterMerge').disabled = book.chapters[0].id === chapter.id;
+        updateTagButton();
+        editor.hidden = false;
+        renderChapters();
+        editor.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }
+
+    async function saveEditor() {
+        if (!unsaved()) return;
+        const text = editorText.value;
+        const next = await api(chapterUrl(editing.id), 'PATCH', { text });
+        editing.saved = text;
+        showBook(next);
+    }
+
+    $('chapterSave').addEventListener('click', () => run($('chapterSave'), async () => {
+        await saveEditor();
+        editorState.textContent = 'Saved.';
+    }));
+
+    $('chapterClose').addEventListener('click', () => {
+        if (unsaved() && !window.confirm('Close without saving your changes?')) return;
+        closeEditor();
+    });
+
+    $('chapterSplit').addEventListener('click', () => run($('chapterSplit'), async () => {
+        const at = editorText.selectionStart;
+        const before = editorText.value.slice(0, at).trim();
+        const after = editorText.value.slice(at).trim();
+        if (!before || !after) throw new Error('Put the cursor where the new chapter should start');
+        const title = window.prompt('Title of the new chapter:', after.split('\n', 1)[0].slice(0, 80));
+        if (!title || !title.trim()) return;
+        const next = await api(`${chapterUrl(editing.id)}/split`, 'POST', { before, after, title: title.trim() });
+        editing.saved = before;
+        editorText.value = before;
+        showBook(next);
+    }));
+
+    $('chapterMerge').addEventListener('click', () => run($('chapterMerge'), async () => {
+        await saveEditor();
+        const next = await api(`${chapterUrl(editing.id)}/merge`, 'POST');
+        closeEditor();
+        showBook(next);
+    }));
+
+    function updateTagButton() {
+        const engines = window.CandyEngines;
+        $('chapterTags').hidden = !(engines && engines.supportsTags());
+    }
+
+    $('chapterTags').addEventListener('click', () => run($('chapterTags'), async () => {
+        const id = editing.id;
+        editorState.textContent = 'Writing directions… (the first run loads the language model)';
+        try {
+            const result = await window.CandyEngines.enhance(editorText.value);
+            if (!editing || editing.id !== id) return;      // another chapter was opened
+            if (result.text !== null) editorText.value = result.text;
+            editorState.textContent = `${result.summary} Save to keep them.`;
+        } catch (error) {
+            editorState.textContent = '';
+            throw error;
+        }
+    }));
+
+    // ---- export -----------------------------------------------------------
+
+    async function loadExport() {
+        const id = book.id;
+        const status = await api(`${bookUrl(id)}/export`);
+        if (!book || book.id !== id) return;
+        const finished = exporting && exporting.state === 'building' && status.state === 'ready';
+        exporting = status;
+        renderExport();
+        if (finished) showToast(`'${book.title}' is ready for Storyteller`, 'success');
+    }
+
+    function renderExport() {
+        const { state, progress, error, export: last } = exporting;
+        const building = state === 'building';
+        $('exportBtn').disabled = building;
+        $('exportTrack').hidden = !building;
+        $('exportFill').style.width = `${progress * 100}%`;
+        for (const [id, kind] of [['exportEbook', 'ebook'], ['exportAudiobook', 'audiobook']]) {
+            $(id).hidden = !last || building;
+            $(id).href = `${bookUrl()}/export/${kind}`;
+        }
+        let text = '';
+        if (building) {
+            text = `Making the audiobook… ${Math.round(progress * 100)}%`;
+        } else if (state === 'failed') {
+            text = `The export failed: ${error}`;
+        } else if (last) {
+            const when = new Date(last.created_at * 1000).toLocaleString();
+            text = `${last.chapters} chapter${last.chapters === 1 ? '' : 's'}, ${formatLength(last.seconds / 60)}, made ${when}.`;
+            if (last.outdated) text += ' The book has changed since then; export again to include it.';
+        }
+        $('exportState').textContent = text;
+    }
+
+    $('exportBtn').addEventListener('click', () => run($('exportBtn'), async () => {
+        await saveEditor();
+        await refreshBook();
+        const wanted = book.chapters.filter((c) => c.narrate);
+        const missing = wanted.filter((c) => c.state !== 'done' && c.state !== 'changed');
+        const changed = wanted.filter((c) => c.state === 'changed');
+        const notes = [];
+        if (missing.length && missing.length < wanted.length) {
+            notes.push(`${missing.length} of ${wanted.length} chapters are not narrated yet and will be left out.`);
+        }
+        if (changed.length) {
+            notes.push(`${changed.length} chapter${changed.length === 1 ? ' was' : 's were'} edited after being narrated. The ebook gets the new text, the audio stays as it is.`);
+        }
+        if (notes.length && !window.confirm(`${notes.join('\n\n')}\n\nExport anyway?`)) return;
+        exporting = await api(`${bookUrl()}/export`, 'POST', {
+            include_unnarrated: $('exportAll').checked,
+            partial: missing.length > 0 && missing.length < wanted.length,
+        });
+        renderExport();
+    }).then(() => { if (exporting) renderExport(); }));
+
+    // ---- queue ------------------------------------------------------------
+
+    function renderQueueWith() {
+        const picked = $('engineSelect');
+        const engine = picked ? picked.selectedOptions[0].textContent : 'Echo-TTS';
+        queueWith.textContent = selectedVoice
+            ? `Uses the voice and settings chosen above: ${selectedVoice}, ${engine}.`
+            : 'Choose a voice above first.';
+    }
+
+    async function addToQueue(chapterIds, restart = false) {
+        if (!selectedVoice) throw new Error('Choose a voice first');
+        await saveEditor();
+        const engines = window.CandyEngines;
+        const blocked = engines && engines.blockedReason();
+        if (blocked) throw new Error(blocked);
+        if (engines) await engines.beforeGenerate();
+        const { added } = await api('/queue', 'POST', {
+            book_id: book.id,
+            chapter_ids: chapterIds,
+            settings: readGenerationSettings(),
+            restart,
+        });
+        showToast(added ? `${added} chapter${added === 1 ? '' : 's'} queued` : 'Already queued', 'success');
+        await loadQueue();
+    }
+
+    queueAll.addEventListener('click', () => run(queueAll, () => addToQueue(null)));
+
+    function renderQueue() {
+        const waiting = queue.items.length;
+        const now = queue.current;
+        queueBar.hidden = !waiting && !now;
+        queueBadge.textContent = waiting ? `(${waiting} in the queue${queue.paused ? ', paused' : ''})` : '';
+
+        const more = now ? waiting - 1 : waiting;
+        const tail = more > 0 ? ` · ${more} more after it` : '';
+        let text;
+        if (now && queue.stopping) {
+            text = `Stopping after this chunk: ${now.title}`;
+        } else if (now) {
+            text = `Narrating ${now.title}`;
+            if (now.total) text += ` · chunk ${Math.min(now.done + 1, now.total)}/${now.total}`;
+            if (now.eta_seconds != null) text += ` · ~${formatDuration(now.eta_seconds)} left`;
+            if (now.status) text += ` · ${now.status}`;
+            text += tail;
+        } else if (queue.paused) {
+            text = queue.message || `Paused with ${waiting} chapter${waiting === 1 ? '' : 's'} waiting.`;
+        } else {
+            text = 'Starting…';
+        }
+        queueState.textContent = text;
+        queueToggle.textContent = queue.paused ? '▶ Continue' : '⏸ Pause';
+        queueTrack.hidden = !(now && now.total);
+        if (now && now.total) queueFill.style.width = `${(now.done / now.total) * 100}%`;
+    }
+
+    async function loadQueue() {
+        queue = await api('/queue');
+        renderQueue();
+        const signature = JSON.stringify([
+            queue.current && queue.current.chapter_id, queue.items.map((i) => i.chapter_id), queue.message,
+        ]);
+        if (signature !== queueSignature) {
+            queueSignature = signature;
+            await refreshBook();
+            loadJobs();
+        }
+    }
+
+    queueToggle.addEventListener('click', () => run(queueToggle, async () => {
+        await api(queue.paused ? '/queue/resume' : '/queue/pause', 'POST');
+        await loadQueue();
+    }));
+
+    setInterval(() => {
+        const active = queue && (queue.current || queue.items.length);
+        if (!document.hidden && (active || panel.open)) loadQueue().catch(() => {});
+        if (book && exporting && exporting.state === 'building') loadExport().catch(() => {});
+    }, POLL_MS);
+
+    document.addEventListener('candy:voice', renderQueueWith);
+    if ($('engineSelect')) {
+        $('engineSelect').addEventListener('change', () => { renderQueueWith(); updateTagButton(); });
+    }
+    window.addEventListener('beforeunload', (event) => {
+        if (unsaved()) event.preventDefault();
+    });
+
+    loadBooks()
+        .then(loadQueue)
+        .catch((error) => console.error('Could not load books:', error));
+})();

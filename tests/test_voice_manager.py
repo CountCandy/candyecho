@@ -1,11 +1,6 @@
 import pytest
 import torch
-from pathlib import Path
-from unittest.mock import Mock, patch, MagicMock
-import sys
-
-# Mock the inference module before importing voice_manager
-sys.modules['inference'] = Mock()
+from unittest.mock import Mock, patch
 
 from longecho.voice_manager import VoiceManager
 
@@ -44,7 +39,6 @@ def test_load_voices_with_cache(tmp_path, mock_models):
     )
 
     import pickle
-    import time
     with open(pkl_file, 'wb') as f:
         pickle.dump(cached_data, f)
 

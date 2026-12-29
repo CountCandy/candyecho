@@ -5,17 +5,13 @@ the batching (N takes from one sampler call), the selection wiring, the retry
 escalation, and — most importantly — that the *winning* take is what seeds the
 next chunk's continuation.
 """
-import sys
 from unittest.mock import Mock, patch
 
 import pytest
 import torch
 
-sys.modules.setdefault('inference', Mock())
-sys.modules.setdefault('inference_blockwise', Mock())
-
-from longecho.audio_generator import AudioGenerator  # noqa: E402
-from longecho.transcript_verifier import CandidateSelector  # noqa: E402
+from longecho.audio_generator import AudioGenerator
+from longecho.transcript_verifier import CandidateSelector
 
 REFERENCE = (
     "the council met in the middle of the crisis and agreed to proceed with the "

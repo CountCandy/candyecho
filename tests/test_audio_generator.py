@@ -1,11 +1,6 @@
 import pytest
 import torch
 from unittest.mock import Mock, patch
-import sys
-
-# Mock the inference modules before importing audio_generator
-sys.modules['inference'] = Mock()
-sys.modules['inference_blockwise'] = Mock()
 
 from longecho.audio_generator import AudioGenerator
 
@@ -496,7 +491,6 @@ class TestGenerationLock:
 
         # Track execution order
         execution_log = []
-        lock_acquired_events = []
 
         def slow_inference(*args, **kwargs):
             # Simulate slow inference

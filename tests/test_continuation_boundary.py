@@ -8,10 +8,6 @@ import pytest
 import torch
 from unittest.mock import Mock, patch
 
-import sys
-sys.modules['inference'] = Mock()
-sys.modules['inference_blockwise'] = Mock()
-
 from longecho.audio_generator import AudioGenerator, MAX_CONTINUATION_LATENTS
 
 
