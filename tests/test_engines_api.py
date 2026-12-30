@@ -12,9 +12,9 @@ import torch
 from fastapi.testclient import TestClient
 
 from longecho.engine_servers import EngineServer, EngineServerConfig
-from longecho.engines import Engine
+from longecho.engines import Engine, build_engines
 from longecho.model_store import ModelSpec, ModelStore, RepoSpec
-from longecho.remote_engines import REMOTE_ID_BASE, EngineError, RemoteAudioGenerator
+from longecho.remote_engines import REMOTE_ID_BASE, EngineError, FastDramaClient, RemoteAudioGenerator
 from longecho.voice_transcripts import TranscriptStore
 
 
@@ -743,3 +743,78 @@ def test_a_batch_hands_back_the_prompt_exactly_as_typed(env):
     data = env["http"].get(f"/jobs/{done['job_id']}/text").json()
     assert data == {"job_id": done["job_id"], "text": typed, "exact": True}
     assert env["http"].get("/jobs/20000101-000000-abcdef/text").status_code == 404
+
+
+# --- the two servers of Drama 3 --------------------------------------------
+
+@pytest.fixture
+def two_servers(tmp_path, monkeypatch):
+    """The app with the real Drama 3 entry, whose servers never really start."""
+    with make_env(tmp_path, monkeypatch, preinstalled=True) as env:
+        up = set()
+        engine = build_engines(env["store"], log_dir=tmp_path / "logs", overrides_path=tmp_path / "none")["drama3"]
+        for name, choice in engine.choices.items():
+            choice.server._popen = lambda cmd, name=name, **kwargs: up.add(name) or FakeProcess()
+            choice.server._probe = lambda url, name=name: name in up
+            choice.server._terminate = lambda run, name=name: up.discard(name)
+        env["app"].state.engines["drama3"] = engine
+        yield {**env, "engine": engine, "up": up}
+
+
+def choose(env, server):
+    return env["http"].put("/engines/drama3/server", json={"server": server})
+
+
+def test_the_fast_server_takes_over_from_a_running_one(two_servers):
+    env, engine = two_servers, two_servers["engine"]
+    before = by_key(env["http"].get("/engines").json())["drama3"]
+    assert before["server_choice"] == "standard" and before["parallel"] == 1 and "top_k" in before["params"]
+    assert [s["key"] for s in before["servers"]] == ["standard", "fast"]
+    env["http"].post("/engines/drama3/start")
+    assert env["up"] == {"standard"}
+
+    after = choose(env, "fast").json()
+    assert after["server_choice"] == "fast" and after["parallel"] == 8 and "top_k" not in after["params"]
+    assert env["up"] == {"fast"}                    # one stopped, the other started
+    assert isinstance(engine.generator.client, FastDramaClient) and engine.generator.parallel == 8
+    # It is still the choice after a restart.
+    saved = json.loads(env["settings_path"].read_text())["engine_servers"]
+    assert saved == {"drama3": "fast"}
+    again = build_engines(env["store"], overrides_path="none", chosen_servers=saved)["drama3"]
+    assert again.choice == "fast" and again.server.config.key == "drama3-fast"
+    assert build_engines(env["store"], overrides_path="none", chosen_servers={"drama3": "gone"})["drama3"].choice == "standard"
+
+
+def test_switching_a_stopped_engine_starts_nothing(two_servers):
+    assert choose(two_servers, "fast").json()["server"]["state"] == "stopped"
+    assert two_servers["up"] == set()
+
+
+def test_servers_are_not_switched_under_running_work(two_servers):
+    env, engine = two_servers, two_servers["engine"]
+    assert choose(env, "warp").status_code == 400
+    _id, stream = engine.generator.generate_long_audio(["a"], Mock())
+    engine.generator.client = FakeClient()
+    engine.generator.client.synthesize = lambda *args: (torch.zeros(1, 1, 10), 24000)
+    next(stream)
+    assert choose(env, "fast").status_code == 409
+    stream.close()
+    # Nor when the old server cannot be stopped: both would not fit on the GPU.
+    env["up"].add("standard")
+    refused = choose(env, "fast")
+    assert refused.status_code == 409 and "Close it first" in refused.json()["detail"]
+    assert engine.choice == "standard"
+
+
+def test_redoing_one_chunk_on_a_parallel_server_makes_only_that_chunk(env):
+    env["store"].start_download("drama3")
+    env["store"].wait("drama3", timeout=10)
+    env["engine"].generator.use(env["client"], 8)
+    with patch("longecho.generation.segment_text", return_value=[f"Part {i}." for i in range(5)]):
+        events = sse_events(env["http"].post("/generate", json={
+            "text": "x", "voice": "mina", "engine": "drama3", "seed": 1}))
+    assert [e["index"] for e in events if e["type"] == "chunk"] == [0, 1, 2, 3, 4]
+    job_id = events[-1]["job_id"]
+    env["client"].calls.clear()
+    sse_events(env["http"].post(f"/jobs/{job_id}/chunks/1/redo", json={"seed": 9}))
+    assert [c["text"] for c in env["client"].calls] == ["Part 1."]

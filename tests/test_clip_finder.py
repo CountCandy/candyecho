@@ -2,6 +2,8 @@
 import io
 import json
 import shutil
+import threading
+import time
 import wave
 from contextlib import contextmanager
 from unittest.mock import Mock, patch
@@ -164,6 +166,7 @@ class Spoken(torch.Tensor):
 
 class FakeDrama:
     label, max_extra_references, model_key, sample_rate = "Drama", 2, "drama3", 44100
+    parallel = 1
 
     def __init__(self):
         self.generator = self
@@ -435,3 +438,31 @@ def test_unusable_recordings_say_why(tmp_path, monkeypatch):
         assert "Could not read a.mp3" in finished(http, broken["id"])["error"]
         assert http.get("/clip-finder/..%2Fx").status_code in (400, 404)
         assert http.get(f"/clip-finder/{broken['id']}/takes/search.json").status_code == 404
+
+
+@needs_ffmpeg
+def test_a_parallel_server_is_kept_busy_and_the_result_is_the_same(tmp_path, monkeypatch):
+    results = []
+    for parallel in (1, 6):
+        drama = FakeDrama()
+        drama.parallel = parallel
+        drama.drift = {"c3": 0.0, "c2": 0.1}
+        inside, most, lock = [0], [0], threading.Lock()
+
+        def gate():
+            with lock:
+                inside[0] += 1
+                most[0] = max(most[0], inside[0])
+            time.sleep(0.01)
+            with lock:
+                inside[0] -= 1
+
+        drama.gate = gate
+        folder = tmp_path / str(parallel)
+        folder.mkdir()
+        with app_with(folder, monkeypatch, drama) as http:
+            search = finished(http, begin(http, recording(2.0)).json()["id"])
+            assert search["state"] == "done", search["error"]
+            results.append(sorted((f["key"], f["score"]) for f in search["finalists"]))
+        assert most[0] == parallel
+    assert results[0] == results[1]

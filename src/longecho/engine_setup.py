@@ -208,6 +208,11 @@ class RunSetup:
         """Only Echo carries on from the previous chunk's audio."""
         return self.engine is None
 
+    @property
+    def parallel(self) -> int:
+        """How many takes can be asked for at once. With Echo, a second stops the first."""
+        return self.generator.parallel if self.engine else 1
+
 
 def find_engine(app_state, key: str) -> Engine | None:
     """The remote engine for a key, None for Echo. Raises if there is no such engine."""

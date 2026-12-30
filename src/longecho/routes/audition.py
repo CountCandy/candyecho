@@ -3,6 +3,7 @@ import asyncio
 import base64
 import logging
 import random
+from concurrent.futures import ThreadPoolExecutor
 from typing import AsyncGenerator
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -94,10 +95,13 @@ async def audition(
                 )
                 scores: list[float] = []
                 best_audio, best_score, best_rate, best_seed = None, -1.0, engine.sample_rate, base_seed
-                for take in range(body.takes):
-                    # Same seeds for every trial, so only the clips differ.
-                    seed = base_seed + take
-                    audio, rate = engine.generator.synthesize_once(text, reference, seed)
+                # Same seeds for every trial, so only the clips differ.
+                seeds = range(base_seed, base_seed + body.takes)
+                with ThreadPoolExecutor(min(body.takes, engine.generator.parallel)) as pool:
+                    made = list(pool.map(
+                        lambda seed: engine.generator.synthesize_once(text, reference, seed), seeds
+                    ))
+                for seed, (audio, rate) in zip(seeds, made):
                     embedding = similarity.embed(audio[0], rate)
                     score = sum(similarity.score(t, embedding) for t in targets) / len(targets)
                     scores.append(score)

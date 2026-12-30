@@ -113,6 +113,7 @@ async def take_of_chunk(
     continuation_audio, previous_text = None, ""
     if setup.continues_audio:
         continuation_audio, previous_text = await continuation_for(job_manager, job, index)
+    only_this_one = {"end_index": index + 1} if setup.engine else {}
     _generation_id, generator = setup.generator.generate_long_audio(
         [c.text for c in job.chunks], *setup.voice_args,
         rng_seed=seed,
@@ -120,6 +121,7 @@ async def take_of_chunk(
         start_index=index,
         initial_continuation_audio=continuation_audio,
         initial_previous_text=previous_text,
+        **only_this_one,
     )
     try:
         return await asyncio.to_thread(next, generator, None)
@@ -165,7 +167,10 @@ async def _run_claimed(
         initial_previous_text=previous_text,
     )
 
-    tracker = EtaTracker(len(text_chunks), already_done=start_index)
+    # Chunks made side by side arrive in bursts, so the pace is taken over a few of them.
+    tracker = EtaTracker(
+        len(text_chunks), already_done=start_index, window=max(5, 2 * setup.parallel)
+    )
     index = start_index
     stopped_early = False
     voice_scores: list[tuple[int, float, float]] = []

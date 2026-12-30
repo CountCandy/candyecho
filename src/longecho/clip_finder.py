@@ -25,6 +25,8 @@ import subprocess
 import threading
 import time
 import wave
+from collections import deque
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import suppress
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -538,32 +540,17 @@ class ClipFinder:
         partners = min(4, len(shortlist) - 1)
         per_trial = len(search.lines) * TAKES[search.depth]
         planned = (len(shortlist) + sum(max(0, partners - n) for n in range(together - 1))) * per_trial
-        pace: list[float] = []
         self._takes_done = len(search.trials) * per_trial
+        self._take_times = deque([time.monotonic()], maxlen=21)
 
-        def attempt(clip_ids: list[str], what: str) -> Trial:
-            done = search.trial("+".join(clip_ids))
-            if done is not None:
-                return done
-            trial = self._try(search, engine, clip_ids, what, planned, pace)
-            search.trials.append(trial)
-            self.store.save(search)
-            return trial
-
-        alone = [
-            attempt([clip.id], f"Trying clip {n} of {len(shortlist)} on its own")
-            for n, clip in enumerate(shortlist, 1)
-        ]
+        alone = self._try_all(search, engine, [[clip.id] for clip in shortlist], planned)
         alone.sort(key=lambda t: -t.score)
         best, pool = alone[0], [t.clips[0] for t in alone[1:1 + partners]]
         while len(best.clips) < together:
-            choices = [c for c in pool if c not in best.clips]
+            choices = [[*best.clips, c] for c in pool if c not in best.clips]
             if not choices:
                 break
-            combined = max(
-                (attempt([*best.clips, c], f"Trying {len(best.clips) + 1} clips together") for c in choices),
-                key=lambda t: t.score,
-            )
+            combined = max(self._try_all(search, engine, choices, planned), key=lambda t: t.score)
             if combined.score <= best.score:
                 break               # more clips stopped helping
             best = combined
@@ -573,46 +560,92 @@ class ClipFinder:
         search.finalists = [t.key for t in finalists]
         self._tidy_takes(search)
 
-    def _try(
-        self, search: Search, engine: Engine, clip_ids: list[str], what: str,
-        planned: int, pace: list[float],
-    ) -> Trial:
+    def _try_all(
+        self, search: Search, engine: Engine, choices: list[list[str]], planned: int
+    ) -> list[Trial]:
+        """A trial for each choice of clips, those of an earlier run included.
+
+        The engine is kept busy ahead of the judging: with as many takes as its
+        server speaks at once, and one more to go on with.
+        """
+        todo = [ids for ids in choices if search.trial("+".join(ids)) is None]
+        parallel = engine.generator.parallel
+        script = [
+            (line_no, take_no)
+            for line_no in range(len(search.lines)) for take_no in range(TAKES[search.depth])
+        ]
+
+        def speak(reference: VoiceReference, line_no: int, take_no: int) -> tuple:
+            # Every trial gets the same seeds, so only the clips differ.
+            return engine.generator.synthesize_once(
+                search.lines[line_no], reference, search.seed + line_no * 100 + take_no
+            )
+
+        wanted = ((ids, take) for ids in todo for take in script)
+        references: dict[str, VoiceReference] = {}
+        pending: deque[Future] = deque()
+        pool = ThreadPoolExecutor(parallel, thread_name_prefix="clip-finder")
+
+        def ask_for_more() -> None:
+            while len(pending) <= parallel and (item := next(wanted, None)) is not None:
+                ids, take = item
+                key = "+".join(ids)
+                if key not in references:
+                    references[key] = self._reference(search, ids)
+                pending.append(pool.submit(speak, references[key], *take))
+
+        try:
+            for ids in todo:
+                what = (
+                    f"Trying clip {choices.index(ids) + 1} of {len(choices)} on its own"
+                    if len(ids) == 1 else f"Trying {len(ids)} clips together"
+                )
+                takes = []
+                for line_no, take_no in script:
+                    self._report(what, self._takes_done, planned, self._time_left(planned))
+                    ask_for_more()
+                    audio, rate = pending.popleft().result()
+                    takes.append(self._judge(search, ids, line_no, take_no, audio, rate))
+                    self._takes_done += 1
+                    self._take_times.append(time.monotonic())
+                search.trials.append(Trial(list(ids), *trial_score(takes), takes))
+                self.store.save(search)
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
+        return [search.trial("+".join(ids)) for ids in choices]
+
+    def _time_left(self, planned: int) -> float | None:
+        times = self._take_times
+        if len(times) < 2:
+            return None
+        return (times[-1] - times[0]) / (len(times) - 1) * (planned - self._takes_done)
+
+    def _reference(self, search: Search, clip_ids: list[str]) -> VoiceReference:
         clips = [
             ReferenceClip(self.store.clip_wav(search.id, c), c.transcript or "", c.id)
             for c in (search.clip(i) for i in clip_ids)
         ]
-        reference = VoiceReference(
-            clips[0].name, clips[0].wav_bytes, clips[0].transcript, tuple(clips[1:])
-        )
+        return VoiceReference(clips[0].name, clips[0].wav_bytes, clips[0].transcript, tuple(clips[1:]))
+
+    def _judge(
+        self, search: Search, clip_ids: list[str], line_no: int, take_no: int,
+        audio: torch.Tensor, rate: int,
+    ) -> dict:
+        """Store one take and measure how close it is to the voice and to the words."""
         similarity = get_speaker_similarity(self._app_state)
-        transcriber = get_reference_transcriber(self._app_state)
-        target = torch.tensor(search.target)
-        takes = []
-        for line_no, line in enumerate(search.lines):
-            wanted = normalize_for_scoring(strip_drama_markup(line))
-            for take_no in range(TAKES[search.depth]):
-                left = planned - self._takes_done
-                eta = statistics.fmean(pace[-20:]) * left if pace else None
-                self._report(what, self._takes_done, planned, eta)
-                started = time.monotonic()
-                # Every trial gets the same seeds, so only the clips differ.
-                audio, rate = engine.generator.synthesize_once(
-                    line, reference, search.seed + line_no * 100 + take_no
-                )
-                heard = normalize_for_scoring(transcriber.transcribe(audio[0], rate))
-                embedding = similarity.embed(audio[0], rate).detach().float().cpu().flatten()
-                file = f"take-{'-'.join(clip_ids)}-{line_no}-{take_no}.wav"
-                write_atomic(self.store.folder(search.id) / file, chunk_to_wav_bytes(audio, sample_rate=rate))
-                takes.append({
-                    "line": line_no,
-                    "file": file,
-                    "voice_match": round(similarity.score(target, embedding), 4),
-                    "word_error": round(word_error(wanted, heard).weighted_rate, 4),
-                })
-                pace.append(time.monotonic() - started)
-                self._takes_done += 1
-        score, match, error = trial_score(takes)
-        return Trial(list(clip_ids), score, match, error, takes)
+        heard = normalize_for_scoring(
+            get_reference_transcriber(self._app_state).transcribe(audio[0], rate)
+        )
+        wanted = normalize_for_scoring(strip_drama_markup(search.lines[line_no]))
+        embedding = similarity.embed(audio[0], rate).detach().float().cpu().flatten()
+        file = f"take-{'-'.join(clip_ids)}-{line_no}-{take_no}.wav"
+        write_atomic(self.store.folder(search.id) / file, chunk_to_wav_bytes(audio, sample_rate=rate))
+        return {
+            "line": line_no,
+            "file": file,
+            "voice_match": round(similarity.score(torch.tensor(search.target), embedding), 4),
+            "word_error": round(word_error(wanted, heard).weighted_rate, 4),
+        }
 
     def _tidy_takes(self, search: Search) -> None:
         """Keep only the finalists' audio."""

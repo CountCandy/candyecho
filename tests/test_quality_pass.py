@@ -1,7 +1,7 @@
 """The quality pass: judging chunks within their chapter and improving weak ones."""
 import torch
 import pytest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from longecho.engine_setup import RunSetup
 from longecho.quality_pass import Heard, Normal, find_problems, find_slips, listen
@@ -123,6 +123,28 @@ class Studio(FakeEcho):
         return generation_id, run()
 
     passing = False
+    engine = None
+
+
+class ParallelStudio(Studio):
+    """A remote engine that makes the takes of a round side by side."""
+
+    engine, parallel = Mock(spoken_text=lambda text: text), 8
+    together = 0
+
+    def generate_long_audio(self, chunks, *voice, start_index=0, end_index=None, rng_seed=0, **kwargs):
+        if not self.passing:
+            return super().generate_long_audio(chunks, *voice, start_index=start_index)
+        assert end_index == start_index + 1
+        self.redone.append((start_index, rng_seed))
+        attempt = sum(1 for c, _ in self.redone if c == start_index)
+
+        def run():
+            self.together += 1
+            wait_until(lambda: self.together % 3 == 0)
+            yield torch.full((1, 1, 44100), 0.1 + 0.1 * start_index + 0.01 * attempt)
+
+        return 1, run()
 
 
 @pytest.fixture
@@ -138,7 +160,7 @@ def http(tmp_path, monkeypatch, studio):
 
     async def setup(app_state, voice, settings, out):
         studio.passing = bool(settings.get("verify"))
-        out["run"] = RunSetup(None, studio, (None, None), selector=Selector() if studio.passing else None)
+        out["run"] = RunSetup(studio.engine, studio, (None, None), selector=Selector() if studio.passing else None)
         if False:
             yield {}
 
@@ -192,6 +214,16 @@ def test_only_weak_chunks_get_new_takes_and_the_best_is_kept(http, studio):
     url = f"/jobs/{job['id']}/chunks"
     assert http.post(f"{url}/1/approve").status_code == 404
     assert http.post(f"{url}/4/approve").json()["flagged"] == 0
+
+
+@pytest.mark.parametrize("studio", [ParallelStudio()])
+def test_a_round_is_made_side_by_side_where_the_server_can(http, studio):
+    studio.quality = lambda chunk, attempt: [.7, .75, .95, .8][min(attempt, 3)] if chunk == 2 else .95
+    job = job_of(http, narrate(http))
+    assert [chunk for chunk, _seed in studio.redone] == [2, 2, 2]
+    best = job["chunks"][2]
+    assert best["review"]["tries"] == 3 and best["review"]["improved"]
+    assert best["seed"] == studio.redone[1][1]
 
 
 def test_a_worse_take_is_never_used(http, studio):
