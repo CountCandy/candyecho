@@ -134,6 +134,14 @@ different torch/transformers than Echo. Rules that follow from that:
 - **`generate_text` and `continue_job` are the ways to run a job**, for the page
   and for the chapter queue alike. They yield dict events; only `routes/` turns
   those into SSE.
+- **Drama 3 has two servers and is one engine.** `Engine.use_server` swaps Fish's own
+  (one request at a time) for SGLang-Omni (`drama3-fast`, eight). Read
+  `engine.server`, `engine.params` and `generator.parallel` when needed; do not keep
+  copies. The fast one refuses `seed`, so never rely on a take being reproducible.
+- **Only `RemoteAudioGenerator` talks to a server**, and its `_slots` limit how much is
+  asked at once. Chunks may be made out of order but are yielded in order, and
+  whoever wants one chunk must pass `end_index`. The judges (Whisper, WavLM) stay on
+  one thread at a time.
 - **Sample rate is per engine.** Pass it through; do not hard-code 44100 in
   new code.
 - **Engine markup must be hidden from the text pipeline.** The cleaner and

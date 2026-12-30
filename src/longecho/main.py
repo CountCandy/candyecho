@@ -114,6 +114,7 @@ async def lifespan(app: FastAPI):
     app.state.engines = build_engines(
         app.state.model_store,
         log_dir=Path(os.environ.get("CANDYECHO_LOGS_DIR", "logs")),
+        chosen_servers=app.state.settings.engine_servers,
     )
     app.state.transcripts = TranscriptStore(Path("voice_library"))
     app.state.characters = Characters(

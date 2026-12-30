@@ -213,34 +213,44 @@ async def polish_job(
         # Worst first, in case the budget runs out.
         weak.sort(key=lambda w: -heard[w[0]].score)
         budget = max(2 * TAKES_PER_ROUND, round(TAKES_BUDGET * job.total))
+        # A round's takes are made side by side where the engine's server can.
+        at_once = min(TAKES_PER_ROUND, setup.parallel)
 
         for n, (i, problems) in enumerate(weak):
             tries, best, best_wav, best_seed = 0, heard[i], None, None
             started = time.monotonic()
             for _round in range(MAX_ROUNDS):
                 before = best
-                for _take in range(TAKES_PER_ROUND):
-                    if budget <= 0:
-                        break
+                left = min(TAKES_PER_ROUND, budget)
+                budget -= left
+                while left > 0:
                     if should_stop():
                         yield {"type": "complete", "stopped": True}
                         return
                     yield _progress(f"Improving chunk {i + 1} ({', '.join(problems)})", n, len(weak))
-                    seed = random.randint(0, 2_147_483_647)
-                    audio = await take_of_chunk(job, setup, job_manager, i, seed)
-                    if audio is None:       # another generation took the engine
-                        yield {"type": "complete", "stopped": True}
-                        return
-                    wav = await asyncio.to_thread(
-                        chunk_to_wav_bytes, audio, bool(job.settings.get("normalize_volume")),
-                        bool(job.settings.get("clean_audio")), setup.sample_rate,
+                    seeds = [random.randint(0, 2_147_483_647) for _ in range(min(at_once, left))]
+                    left -= len(seeds)
+                    made = await asyncio.gather(
+                        *(take_of_chunk(job, setup, job_manager, i, seed) for seed in seeds),
+                        return_exceptions=True,
                     )
-                    take = await asyncio.to_thread(
-                        listen, setup.selector, wav, spoken[i], setup.speaker_audio
-                    )
-                    tries, budget = tries + 1, budget - 1
-                    if _better(take, best, normal, job.chunks[i].text):
-                        best, best_wav, best_seed = take, wav, seed
+                    for error in made:
+                        if isinstance(error, BaseException):
+                            raise error
+                    for seed, audio in zip(seeds, made):
+                        if audio is None:       # another generation took the engine
+                            yield {"type": "complete", "stopped": True}
+                            return
+                        wav = await asyncio.to_thread(
+                            chunk_to_wav_bytes, audio, bool(job.settings.get("normalize_volume")),
+                            bool(job.settings.get("clean_audio")), setup.sample_rate,
+                        )
+                        take = await asyncio.to_thread(
+                            listen, setup.selector, wav, spoken[i], setup.speaker_audio
+                        )
+                        tries += 1
+                        if _better(take, best, normal, job.chunks[i].text):
+                            best, best_wav, best_seed = take, wav, seed
                 problems = find_problems(best, normal, job.chunks[i].text)
                 # Every take failing the same way says it is the text or the
                 # checkers, not bad luck.

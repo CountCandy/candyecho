@@ -708,6 +708,39 @@ If Hugging Face refuses a download, open the model page linked in the card,
 accept its licence while signed in, run `hf auth login` (or set `HF_TOKEN`), and
 press the button again.
 
+### The fast server
+
+Fish Audio's own server speaks one line at a time. Drama 3 can also be run by
+[SGLang-Omni](https://github.com/sgl-project/sglang-omni), which speaks many lines
+at once from one copy of the model. In
+[its published tests](https://github.com/sgl-project/sglang-omni/blob/main/docs/cookbook/fishaudio_drama3/benchmarks.md)
+eight lines at once gave about four times the audio of one. CandyEcho then sends up
+to eight at a time: the parts of a chapter, Best-of-N takes, the new takes of the
+quality pass, auditions and the clip finder's test lines. They are still put
+together in order. A single short line is not any faster.
+
+It loads the same model files, so nothing is downloaded twice, but it needs its own
+one-time setup (about 12 GB), in a WSL terminal from the CandyEcho folder:
+
+```bash
+bash scripts/setup_engines.sh drama3-fast
+```
+
+Then set **Speed** on the engine's card to **Fast**. If Drama 3 is running, it is
+stopped and the fast server is started in its place. Switch back the same way; the
+choice is remembered, and saved batches and books work with either.
+
+Good to know:
+
+- **It needs about 70 GB of GPU memory**, 37 GB of it the model. On a smaller card,
+  or to leave more room for other things, change the two `gpu_memory_fraction`
+  values in its `start_cmd` (see [below](#changing-how-the-engine-is-launched)).
+- **It takes no seed**, so the same settings give a new take every time, and the clip
+  finder's trials differ in more than their clips. It also takes no top-k.
+- **Its instructions are for Linux and do not mention WSL.** People do run it there,
+  but if it will not start, its card shows why, and the standard server is one click
+  away. The full log is in `logs/engine-drama3-fast.log`.
+
 ### Start-up time
 
 Drama 3 takes a while to become ready: the server loads about 38 GB of weights
@@ -893,7 +926,8 @@ under about one point are noise, so listen before deciding.
   next so joins are seamless. Drama 3 voices every chunk from the same
   references instead, so joins on long reads can be slightly less smooth.
 - **Best-of-N costs time, not memory.** Takes are separate requests, so three
-  takes take three times as long.
+  takes take three times as long, unless the [fast server](#the-fast-server) makes
+  them side by side.
 - **Sampler controls are per engine.** Echo's steps/guidance/truncation sliders
   are replaced by temperature, top-p and top-k, which are the sampling controls
   the Drama 3 server accepts per request.
@@ -997,7 +1031,8 @@ stock model before the default changed.
 The built-in launch command matches what `scripts/setup_engines.sh` installs. To
 run the engine differently — Docker, another machine, a different install
 location — create `engines.json` in the CandyEcho folder. It can override
-`url`, `health_path`, `start_cmd`, `stop_cmd` and `startup_timeout`;
+`url`, `health_path`, `start_cmd`, `stop_cmd`, `startup_timeout` and `parallel` (how
+many requests it is sent at a time). The fast server's entry is `"drama3-fast"`;
 `{model_dir}` and `{model_dir_wsl}` expand to the engine's weights folder.
 
 ```json
@@ -1015,8 +1050,8 @@ location — create `engines.json` in the CandyEcho folder. It can override
 
 `"start_cmd": null` means "I run this server myself": CandyEcho only checks
 whether it answers. A server that is already running at the configured address
-is always used as-is, however it was started. `CANDYECHO_DRAMA3_URL` changes
-just the address.
+is always used as-is, however it was started. `CANDYECHO_DRAMA3_URL` and
+`CANDYECHO_DRAMA3_FAST_URL` change just the address (ports 8080 and 8082).
 
 When the server fails to start, the last lines of its output are shown in the
 engine card; the full log is in `logs/engine-drama3.log`.

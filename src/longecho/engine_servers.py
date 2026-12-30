@@ -43,6 +43,9 @@ STATE_FAILED = "failed"
 # Where scripts/setup_engines.sh installs the engines (inside WSL on Windows).
 ENGINE_HOME = "~/candyecho-engines"
 
+# Drama 3 behind a server that speaks several lines at once (SGLang-Omni).
+DRAMA3_FAST = "drama3-fast"
+
 
 def to_wsl_path(path: Path | str) -> str:
     r"""Translate a Windows path to the path WSL sees it at.
@@ -73,6 +76,8 @@ class EngineServerConfig:
     start_cmd: list[str] | None = None
     stop_cmd: list[str] | None = None
     startup_timeout: float = 1800.0
+    # How many requests it is sent at a time.
+    parallel: int = 1
     # Shown when the launch fails, so the user knows what the one-time step is.
     setup_hint: str = ""
 
@@ -97,15 +102,16 @@ def default_configs(
     def linux_path(p: Path) -> str:
         return to_wsl_path(p.resolve()) if windows else str(p.resolve())
 
-    hint = (
-        "One-time setup: open a WSL terminal in the CandyEcho folder and run "
-        "`bash scripts/setup_engines.sh`."
-        if windows
-        else "One-time setup: run `bash scripts/setup_engines.sh`."
-    )
+    def hint(engine: str = "") -> str:
+        command = f"`bash scripts/setup_engines.sh{engine and ' ' + engine}`."
+        if windows:
+            return f"One-time setup: open a WSL terminal in the CandyEcho folder and run {command}"
+        return f"One-time setup: run {command}"
 
     drama_url = os.environ.get("CANDYECHO_DRAMA3_URL", "http://127.0.0.1:8080")
     drama_port = urlparse(drama_url).port or 8080
+    fast_url = os.environ.get("CANDYECHO_DRAMA3_FAST_URL", "http://127.0.0.1:8082")
+    fast_port = urlparse(fast_url).port or 8082
 
     # Natively the server listens on loopback only. Under WSL it binds all
     # interfaces of the WSL VM, which is what Windows' localhost forwarding
@@ -121,6 +127,17 @@ def default_configs(
         f"--decoder-checkpoint-path {shlex.quote(drama_dir + '/s2-pro/codec.pth')} "
         "--device cuda:0"
     )
+    # The shares are of a 96 GB card, and with 6 GB for reading the reference clips
+    # come to about 70 GB: the model is 37 GB of that. It would otherwise take 83 GB
+    # and leave no room for Echo and the models that check the takes.
+    fast_script = (
+        f"cd {ENGINE_HOME}/sglang-omni && exec .venv/bin/sgl-omni serve "
+        f"--host {bind} --port {fast_port} "
+        f"--model-path {shlex.quote(drama_dir + '/drama-3')} "
+        f"--vocoder.factory.codec_path {shlex.quote(drama_dir + '/s2-pro/codec.pth')} "
+        "--tts_engine.gpu_memory_fraction 0.55 --vocoder.gpu_memory_fraction 0.12"
+    )
+
     def stop(pattern: str) -> list[str] | None:
         # Killing wsl.exe does not reliably end the Linux process behind it, so
         # on Windows the server is stopped from inside WSL by name. Natively the
@@ -135,7 +152,18 @@ def default_configs(
             health_path="/v1/health",
             start_cmd=_shell(drama_script, windows),
             stop_cmd=stop("tools/api_server.py"),
-            setup_hint=hint,
+            setup_hint=hint(),
+        ),
+        DRAMA3_FAST: EngineServerConfig(
+            key=DRAMA3_FAST,
+            label="Fish Audio Drama 3 (fast)",
+            url=fast_url,
+            health_path="/health",
+            start_cmd=_shell(fast_script, windows),
+            # It is several processes, all run by the Python in this folder.
+            stop_cmd=stop("candyecho-engines/sglang-omni"),
+            setup_hint=hint(DRAMA3_FAST),
+            parallel=8,
         ),
     }
 
@@ -148,8 +176,8 @@ def load_engine_configs(
     """Defaults, with any per-engine overrides from ``engines.json`` applied.
 
     The file maps an engine key to any of ``url``, ``health_path``,
-    ``start_cmd``, ``stop_cmd`` and ``startup_timeout``. Commands are argument
-    lists; ``{model_dir}`` and ``{model_dir_wsl}`` expand to that engine's
+    ``start_cmd``, ``stop_cmd``, ``startup_timeout`` and ``parallel``. Commands are
+    argument lists; ``{model_dir}`` and ``{model_dir_wsl}`` expand to that engine's
     weights folder. Set ``"start_cmd": null`` for a server you run yourself.
     """
     configs = default_configs(model_dirs, windows=windows)
@@ -170,7 +198,8 @@ def load_engine_configs(
         if cfg is None or not isinstance(entry, dict):
             logger.warning(f"{path}: unknown engine '{key}', skipped")
             continue
-        model_dir = model_dirs[key].resolve()
+        # Both servers of Drama 3 load the same weights.
+        model_dir = model_dirs["drama3" if key == DRAMA3_FAST else key].resolve()
         subs = {"model_dir": str(model_dir), "model_dir_wsl": to_wsl_path(model_dir)}
 
         def expand(cmd: Any) -> list[str] | None:
@@ -196,6 +225,8 @@ def load_engine_configs(
                 cfg.stop_cmd = expand(entry["stop_cmd"])
             if "startup_timeout" in entry:
                 cfg.startup_timeout = float(entry["startup_timeout"])
+            if "parallel" in entry:
+                cfg.parallel = max(1, int(entry["parallel"]))
         except (TypeError, ValueError) as e:
             logger.error(f"{path}: bad settings for '{key}' ignored ({e})")
     return configs

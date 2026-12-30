@@ -99,6 +99,7 @@ class GenerationSettings(BaseModel):
     # Drama 3: how many of the likeliest tokens to sample from (server default
     # 30). 0, "no cap", is refused by the server unless it was started with
     # --reference-sampling, so it is not offered.
+    # The fast server does not use it (see FastDramaClient).
     top_k: int | None = Field(None, ge=1, le=200)
     # Further voices from the library, recordings of the same speaker, sent as
     # additional references. Only engines that accept several use them.
@@ -153,6 +154,10 @@ class SpeechRequest(BaseModel):
 
 class AutostartBody(BaseModel):
     enabled: bool
+
+
+class EngineServerBody(BaseModel):
+    server: str = Field(..., max_length=32)
 
 
 class TranscriptBody(BaseModel):

@@ -23,6 +23,9 @@
     const engineDownloadBtn = $('engineDownloadBtn');
     const engineStartBtn = $('engineStartBtn');
     const engineStopBtn = $('engineStopBtn');
+    const engineServerRow = $('engineServerRow');
+    const engineServerSelect = $('engineServerSelect');
+    const engineServerNote = $('engineServerNote');
     const engineBar = $('engineBar');
     const engineBarFill = $('engineBarFill');
     const engineError = $('engineError');
@@ -257,6 +260,8 @@
             engineStartBtn.textContent = server.state === 'failed' ? 'Try again' : 'Start';
         }
 
+        renderServerChoice(e);
+
         const problem = model.error || server.error;
         engineError.hidden = !problem;
         engineError.textContent = problem || '';
@@ -278,6 +283,43 @@
 
         renderEnhancer();
     }
+
+    // An engine may have a second server, which speaks several lines at once.
+    function renderServerChoice(e) {
+        const servers = e.servers || [];
+        engineServerRow.hidden = servers.length < 2;
+        engineServerNote.hidden = engineServerRow.hidden || !(e.parallel > 1);
+        engineServerSelect.replaceChildren(...servers.map((s) => new Option(s.label, s.key)));
+        engineServerSelect.value = e.server_choice || '';
+        engineServerSelect.disabled = switchingServer;
+        engineServerNote.textContent = `Speaks up to ${e.parallel} lines at a time. It needs its own `
+            + 'one-time setup and about 70 GB of GPU memory, and takes no seed, so the same '
+            + 'settings give a new take every time.';
+        $('advTopKBox').hidden = !e.params.includes('top_k');
+        $('advTakesCost').textContent = e.parallel > 1
+            ? 'Every take is a separate request, but several are made at the same time.'
+            : 'With this engine every take is a separate request, so three takes take three times as long.';
+    }
+
+    let switchingServer = false;
+    engineServerSelect.addEventListener('change', async () => {
+        const e = current();
+        const wanted = e.servers.find((s) => s.key === engineServerSelect.value);
+        switchingServer = true;
+        engineServerSelect.disabled = true;
+        try {
+            await requestJson(`/engines/${selected}/server`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ server: wanted.key }),
+            });
+            showToast(`${e.label} now uses ${wanted.label.split(':')[0].toLowerCase()} speed`, 'success');
+        } catch (err) {
+            showToast(err.message || 'Could not switch', 'error');
+        }
+        switchingServer = false;
+        refresh();
+    });
 
     function renderEcho() {
         const echo = engines.echo;

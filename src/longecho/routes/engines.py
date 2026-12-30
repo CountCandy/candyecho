@@ -10,7 +10,7 @@ from ..engine_setup import set_echo_loaded
 from ..engines import Engine, echo_status, engine_status
 from ..enhancer_service import EnhancerUnavailable, enhance, enhancer_status, unload_enhancer
 from ..model_store import ModelStore, enhancer_backend
-from ..schemas import AutostartBody, EnhanceRequest
+from ..schemas import AutostartBody, EngineServerBody, EnhanceRequest
 from ..voice_transcripts import reference_seconds
 
 logger = logging.getLogger(__name__)
@@ -104,6 +104,42 @@ async def stop_engine(key: str, request: Request):
         raise HTTPException(status_code=409, detail=f"{engine.label} is generating; stop that first")
     await asyncio.to_thread(engine.server.stop)
     return await asyncio.to_thread(engine_status, engine, request.app.state.model_store)
+
+
+@router.put("/engines/{key}/server")
+async def choose_engine_server(key: str, body: EngineServerBody, request: Request):
+    """Choose which server runs an engine. If the old one was up, the new one is started."""
+    engine = _engine_or_404(request, key)
+    state = request.app.state
+    if body.server not in engine.choices:
+        raise HTTPException(status_code=400, detail=f"{engine.label} has no server '{body.server}'")
+    if body.server != engine.choice:
+        if engine.generator.is_generating or state.chapter_queue.busy or state.clip_finder.current:
+            raise HTTPException(
+                status_code=409,
+                detail="Pause the queue and stop whatever is being generated first, then switch",
+            )
+        old = engine.server
+        was_running = old.is_running()
+        if was_running:
+            # Both in the GPU's memory at once would not fit.
+            await asyncio.to_thread(old.stop)
+        elif old.config.start_cmd is not None and await asyncio.to_thread(old.is_healthy):
+            raise HTTPException(
+                status_code=409,
+                detail="The server in use was not started by this CandyEcho, so it cannot be "
+                       "stopped from here. Close it first: both do not fit on the GPU at once.",
+            )
+        engine.use_server(body.server)
+        try:
+            await asyncio.to_thread(state.settings.set_engine_server, engine.key, body.server)
+        except OSError as e:
+            raise HTTPException(status_code=500, detail=f"Could not save the setting: {e}")
+        if was_running and state.model_store.is_ready(engine.model_key):
+            await asyncio.to_thread(engine.server.start)
+    return await asyncio.to_thread(
+        engine_status, engine, state.model_store, engine.key in state.settings.autostart
+    )
 
 
 @router.put("/engines/{key}/autostart")

@@ -89,7 +89,24 @@ def test_windows_defaults_run_inside_wsl_with_translated_paths(tmp_path):
     assert "/drama-3" in script and "/s2-pro/codec.pth" in script and "--device cuda:0" in script
     assert drama.stop_cmd == ["wsl.exe", "--", "pkill", "-f", "tools/api_server.py"]
     assert drama.health_path == "/v1/health"
-    assert set(cfgs) == {"drama3"}
+    assert set(cfgs) == {"drama3", "drama3-fast"}
+
+
+def test_the_fast_server_loads_the_same_weights(tmp_path):
+    weights = tmp_path / "my models" / "drama3"
+    overrides = tmp_path / "engines.json"
+    overrides.write_text(json.dumps({"drama3-fast": {"parallel": 16, "stop_cmd": ["x", "{model_dir}"]}}))
+    fast = default_configs({"drama3": weights}, windows=True)["drama3-fast"]
+    script = fast.start_cmd[4]
+    assert "sglang-omni" in script and "--host 0.0.0.0 --port 8082" in script
+    assert f"--model-path '{weights.resolve()}/drama-3'" in script
+    assert f"codec_path '{weights.resolve()}/s2-pro/codec.pth'" in script
+    assert fast.stop_cmd[-1] in "/home/me/candyecho-engines/sglang-omni/.venv/bin/python"
+    assert "setup_engines.sh drama3-fast" in fast.setup_hint
+    assert fast.parallel == 8
+    changed = load_engine_configs({"drama3": weights}, overrides_path=overrides, windows=False)
+    assert changed["drama3-fast"].parallel == 16 and changed["drama3"].parallel == 1
+    assert changed["drama3-fast"].stop_cmd == ["x", str(weights.resolve())]
 
 
 def test_native_defaults_use_bash_directly(tmp_path):
@@ -124,7 +141,7 @@ def test_overrides_file_replaces_commands_and_urls(tmp_path):
     assert cfgs["drama3"].port == 9000
     assert cfgs["drama3"].start_cmd[3] == f"{(tmp_path / 'd').resolve()}:/app/checkpoints"
     assert cfgs["drama3"].startup_timeout == 60
-    assert set(cfgs) == {"drama3"}   # unknown engines in the file are ignored
+    assert set(cfgs) == {"drama3", "drama3-fast"}   # unknown engines in the file are ignored
 
 
 def test_start_cmd_null_means_externally_managed(tmp_path):

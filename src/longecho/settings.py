@@ -1,7 +1,7 @@
 """Small persistent preferences that must be known before the page opens.
 
 Most preferences live in the browser. These cannot: which engines to start as
-soon as CandyEcho launches, and where a model's weights live if not under the
+soon as CandyEcho launches, which server runs them, and where a model's weights live if not under the
 default ``models/`` folder. Nor can an API key. They are kept in ``candyecho-settings.json`` beside
 the project (git-ignored), written atomically, and tolerate a missing or
 damaged file by falling back to defaults.
@@ -58,6 +58,18 @@ class Settings:
             self._data["autostart"] = current
             self._write()
             return current
+
+    # -- which server runs an engine that has several ----------------------------
+
+    @property
+    def engine_servers(self) -> dict[str, str]:
+        value = self._data.get("engine_servers")
+        return {str(k): str(v) for k, v in value.items()} if isinstance(value, dict) else {}
+
+    def set_engine_server(self, engine_key: str, server: str) -> None:
+        with self._lock:
+            self._data["engine_servers"] = {**self.engine_servers, engine_key: server}
+            self._write()
 
     # -- telling the user that something is done -------------------------------
 
